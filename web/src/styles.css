@@ -516,6 +516,13 @@ html, body { overflow-x: clip; }
 .people-edit input, .people-edit select { min-width: 0; max-width: 100%; padding: var(--s3); border-radius: var(--control-radius); border: 1px solid var(--line); background: var(--surface); }
 .people-settings { margin-top: var(--s12); border-top: 1px solid var(--line); padding-top: var(--s4); }
 .people-settings summary, .face-corrections summary { cursor: pointer; padding: var(--s3) 0; }
+.possible-matches { margin-bottom: var(--s6); padding: var(--s4); border: 1px solid var(--line); border-radius: var(--surface-radius); }
+.possible-matches .people-heading { margin-bottom: var(--s3); }
+.possible-matches h2 { font-size: 18px; font-weight: 500; margin: 0; }
+.possible-match-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: var(--s4); margin: var(--s4) 0; }
+.possible-match { padding: var(--s3); background: var(--soft); border-radius: var(--surface-radius); }
+.possible-match-faces { display: flex; gap: var(--s2); margin: var(--s3) 0; }
+.possible-match-faces img { width: 52px; height: 52px; object-fit: cover; border-radius: var(--pill); }
 .face-corrections { margin-bottom: var(--s6); }
 .face-review-grid { display: flex; flex-wrap: wrap; gap: var(--s4); }
 .face-review-grid > div { display: flex; flex-direction: column; align-items: center; padding: var(--s3); background: var(--soft); border-radius: var(--surface-radius); }

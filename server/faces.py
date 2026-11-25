@@ -149,6 +149,7 @@ class People:
             db.execute('CREATE INDEX IF NOT EXISTS faces_person ON faces(person)')
             db.execute('CREATE INDEX IF NOT EXISTS faces_image ON faces(image_id)')
             db.execute('CREATE TABLE IF NOT EXISTS faces_processed (image_id TEXT PRIMARY KEY)')
+            db.execute('CREATE TABLE IF NOT EXISTS people_separations (first TEXT, second TEXT, PRIMARY KEY(first,second))')
             settings = db.execute('SELECT enabled,paused,version FROM people_settings').fetchone()
         self.enabled, self.paused = map(bool, settings[:2])
         self.compatible = settings[2] == MODEL_VERSION
@@ -236,12 +237,16 @@ class People:
 
     @staticmethod
     def _store(db, image_id, vector, box, crop):
-        matches = []
-        for person, stored in db.execute('SELECT person,vector FROM faces WHERE ignored=0 AND person NOT IN (SELECT person FROM faces WHERE image_id=? AND ignored=0) GROUP BY person', (image_id,)):
+        scores = {}
+        for person, stored in db.execute('''SELECT f.person,f.vector FROM faces f JOIN images i ON i.id=f.image_id
+                WHERE f.ignored=0 AND f.vector IS NOT NULL AND f.person NOT IN
+                (SELECT person FROM faces WHERE image_id=? AND ignored=0) ORDER BY f.id''', (image_id,)):
+            if len(stored) % 4:
+                continue
             reference = np.frombuffer(stored, dtype='<f4')
-            if reference.shape == vector.shape:
-                matches.append((float(reference @ vector), person))
-        matches.sort(reverse=True)
+            if reference.shape == vector.shape and np.isfinite(reference).all():
+                scores[person] = max(scores.get(person, -1), float(reference @ vector))
+        matches = sorted(((score, person) for person, score in scores.items()), reverse=True)
         person = matches[0][1] if matches and matches[0][0] >= MATCH and (len(matches) == 1 or matches[0][0] - matches[1][0] >= .06) else secrets.token_hex(8)
         db.execute('INSERT OR IGNORE INTO people(id) VALUES (?)', (person,))
         db.execute('INSERT INTO faces VALUES (?,?,?,?,?,?,0)', (secrets.token_hex(12), image_id, person, json.dumps(box), vector.astype('<f4').tobytes(), crop))
@@ -250,6 +255,63 @@ class People:
         with self.lock, connect(self.library.directory, rows=True) as db:
             return [dict(row) for row in db.execute('''SELECT f.id,f.image_id,f.box,f.person,p.name FROM faces f JOIN people p ON p.id=f.person
                 WHERE f.person=? AND f.ignored=0 AND f.image_id IN (SELECT id FROM images) ORDER BY f.image_id,f.id''', (person,))]
+
+    @staticmethod
+    def _similarities(features, references):
+        """Bound temporary cosine matrices while comparing every saved exemplar."""
+        scores = np.full(len(features), -1.)
+        for start in range(0, len(features), 128):
+            batch = features[start:start + 128]
+            best = np.full(len(batch), -1.)
+            for offset in range(0, len(references), 256):
+                best = np.maximum(best, (batch @ references[offset:offset + 256].T).max(axis=1))
+            scores[start:start + len(batch)] = best
+        return scores
+
+    def suggestions(self, person):
+        """Propose complete unnamed groups without changing any saved assignment."""
+        with self.lock, connect(self.library.directory) as db:
+            target = db.execute('SELECT name FROM people WHERE id=?', (person,)).fetchone()
+            if not target or not target[0].strip():
+                raise ValueError('Choose a named person.')
+            groups = {}
+            for face, identity, name, photo, stored in db.execute('''SELECT f.id,f.person,p.name,f.image_id,f.vector
+                    FROM faces f JOIN people p ON p.id=f.person JOIN images i ON i.id=f.image_id
+                    WHERE f.ignored=0 ORDER BY f.id'''):
+                group = groups.setdefault(identity, {'id': identity, 'name': name, 'photos': set(), 'faces': [], 'vectors': [], 'valid': True})
+                group['photos'].add(photo)
+                group['faces'].append(face)
+                vector = np.frombuffer(stored, dtype='<f4') if stored and len(stored) % 4 == 0 else np.array([])
+                if vector.shape != (128,) or not np.isfinite(vector).all() or np.linalg.norm(vector) < .001:
+                    group['valid'] = False
+                else:
+                    group['vectors'].append(vector / np.linalg.norm(vector))
+            named = {key: np.stack(group['vectors']) for key, group in groups.items()
+                     if group['name'].strip() and group['valid'] and group['vectors']}
+            if person not in named:
+                return {'items': [], 'total': 0}
+            blocked = {tuple(row) for row in db.execute('SELECT first,second FROM people_separations')}
+            items = []
+            for source, group in groups.items():
+                if group['name'].strip() or not group['valid'] or not group['vectors']:
+                    continue
+                if tuple(sorted((source, person))) in blocked or group['photos'] & groups[person]['photos']:
+                    continue
+                features = np.stack(group['vectors'])
+                confidence = self._similarities(features, named[person])
+                if float(confidence.min()) < MATCH:
+                    continue
+                rivals = np.full(len(confidence), -1.)
+                for identity, references in named.items():
+                    if identity != person:
+                        rivals = np.maximum(rivals, self._similarities(features, references))
+                if float((confidence - rivals).min()) < .06:
+                    continue
+                preview = sorted(range(len(confidence)), key=lambda index: (confidence[index], group['faces'][index]))[:3]
+                items.append({'id': source, 'photos': len(group['photos']), 'cover': group['faces'][preview[0]],
+                              'faces': [group['faces'][index] for index in preview], 'score': float(confidence.min())})
+            items.sort(key=lambda item: (-item['score'], item['id']))
+            return {'items': items[:24], 'total': len(items)}
 
     def crop(self, face):
         with self.lock, connect(self.library.directory) as db:
@@ -260,6 +322,12 @@ class People:
     @staticmethod
     def _merge_groups(db, source, target):
         if source != target:
+            blocked = db.execute('SELECT first,second FROM people_separations WHERE first=? OR second=?', (source, source)).fetchall()
+            db.execute('DELETE FROM people_separations WHERE first=? OR second=?', (source, source))
+            for first, second in blocked:
+                other = second if first == source else first
+                if other != target:
+                    db.execute('INSERT OR IGNORE INTO people_separations VALUES (?,?)', tuple(sorted((target, other))))
             db.execute('UPDATE faces SET person=? WHERE person=?', (target, source))
             db.execute('DELETE FROM people WHERE id=?', (source,))
 
@@ -319,10 +387,29 @@ class People:
                 db.execute('PRAGMA secure_delete=ON')
                 enabled, paused = False, False
                 db.execute('UPDATE people_settings SET version=? WHERE id=1', (MODEL_VERSION,))
-                for table in ('faces', 'people', 'faces_processed'):
+                for table in ('faces', 'people', 'faces_processed', 'people_separations'):
                     db.execute(f'DELETE FROM {table}')
             elif action == 'name':
                 selected_person = self._name_group(db, values.get('person'), values.get('name'))
+            elif action in {'match', 'reject'}:
+                target = values.get('target')
+                sources = values.get('sources')
+                if not isinstance(target, str) or not isinstance(sources, list) or not 1 <= len(sources) <= 24 or any(not isinstance(source, str) for source in sources):
+                    raise ValueError('Choose up to 24 possible matches.')
+                sources = list(dict.fromkeys(sources))
+                named = db.execute('SELECT name FROM people WHERE id=?', (target,)).fetchone()
+                if not named or not named[0].strip():
+                    raise ValueError('Choose a named person.')
+                for source in sources:
+                    row = db.execute('SELECT name FROM people WHERE id=?', (source,)).fetchone()
+                    if source == target or not row or row[0].strip():
+                        raise ValueError('A group changed. Review the possible matches again.')
+                for source in sources:
+                    if action == 'match':
+                        self._merge_groups(db, source, target)
+                    else:
+                        db.execute('INSERT OR IGNORE INTO people_separations VALUES (?,?)', tuple(sorted((source, target))))
+                selected_person = target
             elif action == 'merge':
                 source, target = values.get('source'), values.get('target')
                 if source == target or db.execute('SELECT count(*) FROM people WHERE id IN (?,?)', (source, target)).fetchone()[0] != 2:
@@ -361,9 +448,15 @@ class People:
                 elif action == 'ignore':
                     db.execute('UPDATE faces SET ignored=1,vector=NULL,crop=NULL WHERE id=?', (face,))
                 else:
+                    source = db.execute('SELECT person FROM faces WHERE id=?', (face,)).fetchone()[0]
                     person = secrets.token_hex(8)
                     db.execute('INSERT INTO people(id) VALUES (?)', (person,))
                     db.execute('UPDATE faces SET person=? WHERE id=?', (person, face))
+                    blocked = db.execute('SELECT first,second FROM people_separations WHERE first=? OR second=?', (source, source)).fetchall()
+                    db.execute('INSERT OR IGNORE INTO people_separations VALUES (?,?)', tuple(sorted((source, person))))
+                    for first, second in blocked:
+                        other = second if first == source else first
+                        db.execute('INSERT OR IGNORE INTO people_separations VALUES (?,?)', tuple(sorted((other, person))))
             else:
                 raise ValueError('Choose a supported People action.')
             db.execute('UPDATE people_settings SET enabled=?,paused=? WHERE id=1', (enabled, paused))

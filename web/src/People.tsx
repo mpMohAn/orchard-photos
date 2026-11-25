@@ -5,6 +5,8 @@ import { post, request, type Picture, type Results } from './types';
 
 interface Person { id: string; name: string; photos: number; cover: string }
 interface Face { id: string; image_id: string; box: string; person?: string; name?: string }
+interface Candidate { id: string; photos: number; cover: string; faces: string[]; score: number }
+interface Suggestions { items: Candidate[]; total: number }
 interface State { enabled: boolean; paused: boolean; state: string; error: string; processed: number; total: number; people: Person[]; selectedPerson?: string }
 
 const personNames = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
@@ -19,6 +21,8 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
   const [name, setName] = useState('');
   const [picker, setPicker] = useState<string | null>(null);
   const [expandedPerson, setExpandedPerson] = useState('');
+  const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
+  const [matches, setMatches] = useState<Set<string>>(new Set());
   const [newName, setNewName] = useState('');
   const [applyGroup, setApplyGroup] = useState(false);
   const pickerDialog = useRef<HTMLDialogElement>(null);
@@ -70,6 +74,15 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
     request<Results>(`/api/images?person=${person}&limit=80`, { signal: controller.signal }).then(data => { if (!controller.signal.aborted) { setPictures(data.items); setMore(data.hasMore); } }, e => { if (!controller.signal.aborted) setError((e as Error).message); });
     return () => controller.abort();
   }, [person, state?.processed, selected?.photos, selected?.name, memberRevision]);
+  useEffect(() => {
+    const controller = new AbortController();
+    setSuggestions(null); setMatches(new Set());
+    if (!person || !selected?.name) return () => controller.abort();
+    request<Suggestions>(`/api/people/suggestions?person=${person}`, { signal: controller.signal }).then(data => {
+      if (!controller.signal.aborted) setSuggestions(data);
+    }, e => { if (!controller.signal.aborted) setError((e as Error).message); });
+    return () => controller.abort();
+  }, [person, selected?.name, memberRevision]);
   const update = async (values: object) => {
     stateRequest.current += 1;
     setBusy(true); setError('');
@@ -86,7 +99,7 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
         setMemberRevision(value => value + 1);
       }
       return true;
-    } catch (e) { setError((e as Error).message); return false; }
+    } catch (e) { setError((e as Error).message); setMemberRevision(value => value + 1); return false; }
     finally { stateRequest.current += 1; setBusy(false); }
   };
   useEffect(() => {
@@ -122,6 +135,24 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
         {!!mergeTargets.length && <button className="text-button secondary" disabled={busy} onClick={() => setPicker('merge')}>Same person? Merge groups</button>}
       </div>
       <p className="muted" role="status">{selected.photos.toLocaleString()} {selected.photos === 1 ? 'photo' : 'photos'}</p>
+      {selected.name && <section className="possible-matches" aria-label="Possible matches">
+        <div className="people-heading"><h2>Possible matches</h2><button className="text-button" disabled={busy} onClick={() => setMemberRevision(value => value + 1)}>Check again</button></div>
+        {!suggestions ? <p role="status">Checking saved faces…</p> : !suggestions.items.length ? <p className="muted">No additional groups to suggest right now.</p> : <>
+          <p>Review these groups before adding them to {selected.name}. Choose Different person to dismiss a group.</p>
+          <div className="possible-match-grid">{suggestions.items.map((candidate, index) => <div className="possible-match" key={candidate.id}>
+            <label className="check"><input type="checkbox" disabled={busy} aria-label={`Select possible match ${index + 1}`} checked={matches.has(candidate.id)} onChange={event => setMatches(previous => {
+              const next = new Set(previous);
+              if (event.target.checked) next.add(candidate.id); else next.delete(candidate.id);
+              return next;
+            })} /><span>{candidate.photos.toLocaleString()} {candidate.photos === 1 ? 'photo' : 'photos'}</span></label>
+            <div className="possible-match-faces">{candidate.faces.map(face => <img key={face} src={`/api/people/face/${face}`} alt="Possible matching face" loading="lazy" decoding="async" />)}</div>
+            <button className="text-button" disabled={busy} onClick={() => setPerson(candidate.id)}>Review group</button>
+            <button className="text-button" disabled={busy} onClick={() => void update({ action: 'reject', target: person, sources: [candidate.id] })}>Different person</button>
+          </div>)}</div>
+          <button className="text-button secondary" disabled={busy || !matches.size} onClick={() => void update({ action: 'match', target: person, sources: [...matches] })}>Add selected to {selected.name}{matches.size ? ` (${matches.size})` : ''}</button>
+          {suggestions.total > suggestions.items.length && <p className="muted">{suggestions.items.length} of {suggestions.total} possible groups shown. More appear after you review these.</p>}
+        </>}
+      </section>}
       <details key={`${person}:${!!selected.name}`} className="face-corrections" open={expandedPerson === person} onToggle={event => setExpandedPerson(event.currentTarget.open ? person : '')}><summary>{selected.name ? 'Correct face matches' : 'Review detected faces'}</summary><p className="muted">{selected.name ? 'These faces are assigned to this person. Change an incorrect match or dismiss a false detection.' : 'Name this group or match it to an existing person.'}</p><div className="face-review-grid">{faces.map(face => {
         const assignedName = selected?.name || face.name || '';
         return <div key={face.id}><img loading="lazy" decoding="async" src={`/api/people/face/${face.id}`} alt="Detected face" /><span className="face-assignment" data-named={!!assignedName || undefined}>{assignedName && <Check />}{assignedName || 'Unnamed person'}</span><button className="text-button" disabled={busy} onClick={() => setPicker(face.id)}>{assignedName ? 'Change person' : 'Name or match person'}</button><button className="text-button" disabled={busy} onClick={() => void update({ action: 'separate', face: face.id })}>Separate face</button><button className="text-button" disabled={busy} onClick={() => void update({ action: 'ignore', face: face.id })}>Not a face</button></div>;

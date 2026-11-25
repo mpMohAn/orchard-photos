@@ -127,6 +127,50 @@ db.close()
     if (width === 375) await page.screenshot({ path: 'test-results/people-mobile.png' });
   }
   await page.setViewportSize({ width: 1280, height: 720 });
+  const peopleState = await (await page.request.get('/api/people')).json();
+  const amy = peopleState.people.find((person: { name: string }) => person.name === 'Amy');
+  execFileSync(PYTHON, ['-c', `
+import sqlite3, sys
+from pathlib import Path
+vector = __import__('array').array('f', [1] + [0] * 127).tobytes()
+with sqlite3.connect(Path(sys.argv[1]) / 'library.sqlite') as db:
+    db.execute('UPDATE faces SET vector=?', (vector,))
+    db.execute('INSERT INTO people VALUES (?,?)', ('e' * 16, ''))
+    db.execute('INSERT INTO people VALUES (?,?)', ('f' * 16, ''))
+    face = db.execute('SELECT id FROM faces WHERE person=? LIMIT 1', (sys.argv[2],)).fetchone()[0]
+    db.execute('UPDATE faces SET person=? WHERE id=?', ('e' * 16, face))
+    db.execute('INSERT INTO faces VALUES (?,?,?,?,?,?,0)', ('9' * 24, sys.argv[3], 'f' * 16, '[0,0,1,1]', vector, b'crop'))
+`, directory, amy.id, pictures[5].id]);
+  await view.getByRole('button', { name: 'Check again', exact: true }).click();
+  await expect(page.locator('.possible-match')).toHaveCount(2);
+  await expect(view.getByText('4 photos', { exact: true })).toBeVisible();
+  for (const width of [320, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  }
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await page.screenshot({ path: 'test-results/people-possible-matches.png' });
+  const possible = page.getByRole('region', { name: 'Possible matches', exact: true });
+  await expect(possible.getByRole('button', { name: 'Add selected to Amy', exact: true })).toBeDisabled();
+  await page.locator('.possible-match').first().getByRole('button', { name: 'Different person', exact: true }).click();
+  await expect(page.locator('.possible-match')).toHaveCount(1);
+  await view.getByRole('button', { name: 'Check again', exact: true }).click();
+  await expect(page.locator('.possible-match')).toHaveCount(1);
+  await possible.getByRole('checkbox').check();
+  await possible.getByRole('button', { name: 'Add selected to Amy (1)', exact: true }).click();
+  await expect(page.locator('.picture')).toHaveCount(5);
+  await expect(possible.getByText('No additional groups to suggest right now.')).toBeVisible();
+  await page.screenshot({ path: 'test-results/people-confirmed-matches.png' });
+  await view.getByRole('button', { name: 'People', exact: true }).click();
+  await page.locator('.people-grid .person-card').filter({ hasText: 'Add a name' }).click();
+  await view.getByRole('button', { name: 'Same person? Merge groups', exact: true }).click();
+  await merge.getByRole('button', { name: /Amy/ }).click();
+  await expect(view.getByRole('heading', { level: 1 })).toHaveText('Amy');
+  await expect(page.locator('.picture')).toHaveCount(6);
+  await page.reload();
+  await page.getByRole('button', { name: 'People', exact: true }).click();
+  await page.locator('.people-grid .person-card').filter({ hasText: 'Amy' }).click();
+  await expect(page.locator('.picture')).toHaveCount(6);
   await page.locator('.people-settings summary').click();
   await view.getByLabel('Clear this library’s face data.').check();
   await view.getByRole('button', { name: 'Clear face data', exact: true }).click();

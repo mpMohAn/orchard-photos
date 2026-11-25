@@ -404,6 +404,8 @@ class Handler(BaseHTTPRequestHandler):
             elif route == ('/api/people', True):
                 with self.app._lock:
                     self.json(self.app.current().people.update(self.form()))
+            elif route == ('/api/people/suggestions', False):
+                self.json(self.app.current().people.suggestions(params.get('person', '')))
             elif route == ('/api/people/members', False):
                 self.json(self.app.current().people.members(params.get('person', '')))
             elif re.fullmatch(r'/api/people/face/[a-f0-9]{24}', url.path) and not post:

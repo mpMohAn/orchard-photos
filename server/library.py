@@ -162,8 +162,10 @@ class Library:
             where.append('(f.folder=? OR substr(f.folder,1,?)=?)')
             values += [folder, len(folder) + 1, folder + '/']
         if params.get('person'):
-            where.append('EXISTS (SELECT 1 FROM faces pf JOIN people pp ON pp.id=pf.person WHERE pf.image_id=i.id AND pf.ignored=0 AND (pf.person=? OR pp.name=? COLLATE NOCASE))')
-            values.extend([params['person'], params['person']])
+            identities = [params['person'], *self.people.named(params['person'])]
+            placeholders = ','.join('?' for _ in identities)
+            where.append(f'EXISTS (SELECT 1 FROM faces pf WHERE pf.image_id=i.id AND pf.ignored=0 AND pf.person IN ({placeholders}))')
+            values.extend(identities)
         if params.get('type'):
             where.append('i.mime=?')
             values.append(params['type'])
