@@ -2,6 +2,7 @@ import { expect, type Page, type Route } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { dirname, join } from 'node:path';
 import { PYTHON } from './server';
+import { checkPeopleBatch } from './people-batch';
 
 /** Exercise real People actions using synthetic faces in the generated test catalog. */
 export async function checkPeople(page: Page) {
@@ -159,6 +160,8 @@ with sqlite3.connect(Path(sys.argv[1]) / 'library.sqlite') as db:
   await possible.getByRole('checkbox').check();
   await possible.getByRole('button', { name: 'Add selected to Amy (1)', exact: true }).click();
   await expect(page.locator('.picture')).toHaveCount(5);
+  await expect(possible.getByText('This batch has been reviewed.')).toBeVisible();
+  await possible.getByRole('button', { name: 'Show more possible matches', exact: true }).click();
   await expect(possible.getByText('No additional groups to suggest right now.')).toBeVisible();
   await page.screenshot({ path: 'test-results/people-confirmed-matches.png' });
   await view.getByRole('button', { name: 'People', exact: true }).click();
@@ -184,4 +187,5 @@ with sqlite3.connect(Path(sys.argv[1]) / 'library.sqlite') as db:
   await page.getByRole('button', { name: /^All photos/ }).click();
   await page.unrouteAll({ behavior: 'wait' });
   await expect(page.locator('.picture')).toHaveCount(6);
+  await checkPeopleBatch(page);
 }

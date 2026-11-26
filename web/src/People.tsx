@@ -23,6 +23,9 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
   const [expandedPerson, setExpandedPerson] = useState('');
   const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
   const [matches, setMatches] = useState<Set<string>>(new Set());
+  const [suggestionRevision, setSuggestionRevision] = useState(0);
+  const [feedback, setFeedback] = useState('');
+  const [reviewedBatch, setReviewedBatch] = useState(false);
   const [newName, setNewName] = useState('');
   const [applyGroup, setApplyGroup] = useState(false);
   const pickerDialog = useRef<HTMLDialogElement>(null);
@@ -32,6 +35,7 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
   const [error, setError] = useState('');
   const photoRequest = useRef(0);
   const stateRequest = useRef(0);
+  const suggestionRequest = useRef(0);
   const people = useMemo(() => [...(state?.people ?? [])].sort((left, right) => {
     const leftNamed = !!left.name.trim();
     const rightNamed = !!right.name.trim();
@@ -64,6 +68,7 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
   }, []);
   useEffect(() => {
     setName(selected?.name ?? '');
+    setFeedback('');
   }, [person, selected?.name]);
   useEffect(() => {
     const controller = new AbortController();
@@ -76,20 +81,35 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
   }, [person, state?.processed, selected?.photos, selected?.name, memberRevision]);
   useEffect(() => {
     const controller = new AbortController();
-    setSuggestions(null); setMatches(new Set());
+    const version = ++suggestionRequest.current;
+    setSuggestions(null); setMatches(new Set()); setReviewedBatch(false);
     if (!person || !selected?.name) return () => controller.abort();
     request<Suggestions>(`/api/people/suggestions?person=${person}`, { signal: controller.signal }).then(data => {
-      if (!controller.signal.aborted) setSuggestions(data);
-    }, e => { if (!controller.signal.aborted) setError((e as Error).message); });
+      if (!controller.signal.aborted && version === suggestionRequest.current) setSuggestions(data);
+    }, e => { if (!controller.signal.aborted && version === suggestionRequest.current) setError((e as Error).message); });
     return () => controller.abort();
-  }, [person, selected?.name, memberRevision]);
-  const update = async (values: object) => {
+  }, [person, selected?.name, suggestionRevision]);
+  const update = async (values: Record<string, unknown>) => {
     stateRequest.current += 1;
-    setBusy(true); setError('');
+    suggestionRequest.current += 1;
+    setBusy(true); setError(''); setFeedback('');
     try {
       const result = await post<State>('/api/people', values);
       stateRequest.current += 1;
       setState(result);
+      if (values.action === 'match' || values.action === 'reject') {
+        const removed = new Set(values.sources as string[]);
+        setSuggestions(previous => previous && ({
+          items: previous.items.filter(item => !removed.has(item.id)),
+          total: Math.max(0, previous.total - removed.size),
+        }));
+        setMatches(new Set());
+        setReviewedBatch(true);
+        const destination = result.people.find(item => item.id === result.selectedPerson);
+        setFeedback(values.action === 'match'
+          ? `Added ${removed.size} ${removed.size === 1 ? 'match' : 'matches'} to ${destination?.name}. Now ${destination?.photos.toLocaleString()} photos.`
+          : `Dismissed ${removed.size} possible ${removed.size === 1 ? 'match' : 'matches'}.`);
+      } else setSuggestionRevision(value => value + 1);
       const resolved = result.selectedPerson ?? person;
       if (resolved && !result.people.some(item => item.id === resolved)) {
         setPerson(''); setFaces([]); setPictures([]);
@@ -99,7 +119,7 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
         setMemberRevision(value => value + 1);
       }
       return true;
-    } catch (e) { setError((e as Error).message); setMemberRevision(value => value + 1); return false; }
+    } catch (e) { setError((e as Error).message); setMemberRevision(value => value + 1); setSuggestionRevision(value => value + 1); return false; }
     finally { stateRequest.current += 1; setBusy(false); }
   };
   useEffect(() => {
@@ -135,9 +155,10 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
         {!!mergeTargets.length && <button className="text-button secondary" disabled={busy} onClick={() => setPicker('merge')}>Same person? Merge groups</button>}
       </div>
       <p className="muted" role="status">{selected.photos.toLocaleString()} {selected.photos === 1 ? 'photo' : 'photos'}</p>
+      {feedback && <p role="status">{feedback}</p>}
       {selected.name && <section className="possible-matches" aria-label="Possible matches">
-        <div className="people-heading"><h2>Possible matches</h2><button className="text-button" disabled={busy} onClick={() => setMemberRevision(value => value + 1)}>Check again</button></div>
-        {!suggestions ? <p role="status">Checking saved faces…</p> : !suggestions.items.length ? <p className="muted">No additional groups to suggest right now.</p> : <>
+        <div className="people-heading"><h2>Possible matches</h2><button className="text-button" disabled={busy} onClick={() => { setFeedback(''); setSuggestionRevision(value => value + 1); }}>Check again</button></div>
+        {!suggestions ? <p role="status">Checking saved faces…</p> : !suggestions.items.length ? <><p className="muted">{reviewedBatch ? 'This batch has been reviewed.' : 'No additional groups to suggest right now.'}</p>{reviewedBatch && <button className="text-button secondary" disabled={busy} onClick={() => setSuggestionRevision(value => value + 1)}>Show more possible matches</button>}</> : <>
           <p>Review these groups before adding them to {selected.name}. Choose Different person to dismiss a group.</p>
           <div className="possible-match-grid">{suggestions.items.map((candidate, index) => <div className="possible-match" key={candidate.id}>
             <label className="check"><input type="checkbox" disabled={busy} aria-label={`Select possible match ${index + 1}`} checked={matches.has(candidate.id)} onChange={event => setMatches(previous => {
@@ -150,7 +171,7 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
             <button className="text-button" disabled={busy} onClick={() => void update({ action: 'reject', target: person, sources: [candidate.id] })}>Different person</button>
           </div>)}</div>
           <button className="text-button secondary" disabled={busy || !matches.size} onClick={() => void update({ action: 'match', target: person, sources: [...matches] })}>Add selected to {selected.name}{matches.size ? ` (${matches.size})` : ''}</button>
-          {suggestions.total > suggestions.items.length && <p className="muted">{suggestions.items.length} of {suggestions.total} possible groups shown. More appear after you review these.</p>}
+          {suggestions.total > suggestions.items.length && <p className="muted">{suggestions.items.length} groups remain in this batch. Check again to find more possible matches.</p>}
         </>}
       </section>}
       <details key={`${person}:${!!selected.name}`} className="face-corrections" open={expandedPerson === person} onToggle={event => setExpandedPerson(event.currentTarget.open ? person : '')}><summary>{selected.name ? 'Correct face matches' : 'Review detected faces'}</summary><p className="muted">{selected.name ? 'These faces are assigned to this person. Change an incorrect match or dismiss a false detection.' : 'Name this group or match it to an existing person.'}</p><div className="face-review-grid">{faces.map(face => {
