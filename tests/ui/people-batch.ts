@@ -46,9 +46,17 @@ with sqlite3.connect(Path(sys.argv[1]) / 'library.sqlite') as db:
   await expect(possible.getByRole('checkbox')).toHaveCount(24);
   const before = await (await page.request.get('/api/people/suggestions?person=0000000000000001')).json();
   const accepted = new Set(before.items.map((item: { id: string }) => item.id));
+  const corrections = view.locator('details.face-corrections');
+  await expect(corrections).not.toHaveAttribute('open');
+  await possible.getByRole('checkbox').first().check();
+  await possible.getByRole('button', { name: 'Add selected to Amy (1)', exact: true }).click();
+  await expect(view.getByText('Added 1 match to Amy. Now 2 photos.', { exact: true })).toBeVisible();
+  await expect(possible.getByRole('checkbox')).toHaveCount(23);
+  await expect(corrections).not.toHaveAttribute('open');
+  await expect(page.locator('.picture')).toHaveCount(2);
   for (const checkbox of await possible.getByRole('checkbox').all()) await checkbox.check();
-  await possible.getByRole('button', { name: 'Add selected to Amy (24)', exact: true }).click();
-  await expect(view.getByText('Added 24 matches to Amy. Now 25 photos.', { exact: true })).toBeVisible();
+  await possible.getByRole('button', { name: 'Add selected to Amy (23)', exact: true }).click();
+  await expect(view.getByText('Added 23 matches to Amy. Now 25 photos.', { exact: true })).toBeVisible();
   await expect(page.locator('.picture')).toHaveCount(25);
   await expect(possible.locator('.possible-match')).toHaveCount(0);
   await expect(possible.getByText('This batch has been reviewed.')).toBeVisible();
@@ -68,6 +76,17 @@ with sqlite3.connect(Path(sys.argv[1]) / 'library.sqlite') as db:
   await expect(possible.getByText('This batch has been reviewed.')).toBeVisible();
   await possible.getByRole('button', { name: 'Show more possible matches', exact: true }).click();
   await expect(possible.getByText('No additional groups to suggest right now.')).toBeVisible();
+  const assigned = await (await page.request.get('/api/images?person=0000000000000001&limit=80')).json();
+  const searched = await (await page.request.get('/api/images?q=Amy&limit=80')).json();
+  expect(searched.total).toBe(26);
+  expect(searched.items.map((item: { id: string }) => item.id).sort())
+    .toEqual(assigned.items.map((item: { id: string }) => item.id).sort());
+  await page.reload();
+  await page.getByRole('button', { name: 'People', exact: true }).click();
+  await page.locator('.people-grid .person-card').filter({ hasText: 'Amy' }).click();
+  await expect(page.locator('.picture')).toHaveCount(26);
+  await expect(possible.getByText('No additional groups to suggest right now.')).toBeVisible();
+  await expect(corrections).not.toHaveAttribute('open');
   await page.screenshot({ path: 'test-results/people-batch-added.png' });
   const restored = await page.request.post('/api/folder', { data: { path: original } });
   expect(restored.ok()).toBe(true);

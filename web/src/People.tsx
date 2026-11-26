@@ -115,7 +115,7 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
         setPerson(''); setFaces([]); setPictures([]);
       } else if (resolved) {
         setPerson(resolved);
-        if (result.selectedPerson) setExpandedPerson(resolved);
+        if (result.selectedPerson && values.action !== 'match' && values.action !== 'reject') setExpandedPerson(resolved);
         setMemberRevision(value => value + 1);
       }
       return true;
