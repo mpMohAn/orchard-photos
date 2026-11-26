@@ -160,6 +160,7 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
         <div className="people-heading"><h2>Possible matches</h2><button className="text-button" disabled={busy} onClick={() => { setFeedback(''); setSuggestionRevision(value => value + 1); }}>Check again</button></div>
         {!suggestions ? <p role="status">Checking saved faces…</p> : !suggestions.items.length ? <><p className="muted">{reviewedBatch ? 'This batch has been reviewed.' : 'No additional groups to suggest right now.'}</p>{reviewedBatch && <button className="text-button secondary" disabled={busy} onClick={() => setSuggestionRevision(value => value + 1)}>Show more possible matches</button>}</> : <>
           <p>Review these groups before adding them to {selected.name}. Choose Different person to dismiss a group.</p>
+          <button className="text-button secondary" disabled={busy} onClick={() => setMatches(matches.size === suggestions.items.length ? new Set() : new Set(suggestions.items.map(item => item.id)))}>{matches.size === suggestions.items.length ? 'Deselect all' : 'Select all'}</button>
           <div className="possible-match-grid">{suggestions.items.map((candidate, index) => <div className="possible-match" key={candidate.id}>
             <label className="check"><input type="checkbox" disabled={busy} aria-label={`Select possible match ${index + 1}`} checked={matches.has(candidate.id)} onChange={event => setMatches(previous => {
               const next = new Set(previous);

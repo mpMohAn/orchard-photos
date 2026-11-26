@@ -8,6 +8,7 @@ import { checkSearches } from './searches';
 import { checkPhotoActions } from './photo-actions';
 import { checkExplorePerformance } from './explore';
 import { checkPeople } from './people';
+import { checkDocuments } from './documents';
 
 const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
 
@@ -185,5 +186,6 @@ test('opens a folder and browses, filters, maps and searches it', async ({ page 
     await checkPeople(page);
     await checkExplorePerformance(page);
     await checkDuplicates(page);
+    await checkDocuments(page);
   });
 });

@@ -230,6 +230,11 @@ class Library:
 
     def pictures(self, params, image_bytes=None):
         where, values = self.filters(params)
+        documents = params.get('category') == 'documents'
+        if documents:
+            self.require_search()
+            where.append('i.id IN (SELECT value FROM json_each(?))')
+            values.append(json.dumps(self.semantic.documents()))
         order = params.get('sort', 'newest')
         if order not in {'newest', 'oldest', 'name-asc', 'name-desc', 'size-asc', 'size-desc'}:
             raise ValueError('Choose a valid image order.')
@@ -260,7 +265,7 @@ class Library:
             for word in query.split():
                 where.append("f.path LIKE ? ESCAPE '\\'")
                 values.append('%' + word.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%')
-            collapse = not (named or params.get('person') or operators.get('person'))
+            collapse = not (documents or named or params.get('person') or operators.get('person'))
             rows = list(self.tiles(where, values, collapse=collapse))
             if not collapse:
                 rows.sort(key=lambda row: row['id'])

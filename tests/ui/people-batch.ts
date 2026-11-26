@@ -54,7 +54,12 @@ with sqlite3.connect(Path(sys.argv[1]) / 'library.sqlite') as db:
   await expect(possible.getByRole('checkbox')).toHaveCount(23);
   await expect(corrections).not.toHaveAttribute('open');
   await expect(page.locator('.picture')).toHaveCount(2);
-  for (const checkbox of await possible.getByRole('checkbox').all()) await checkbox.check();
+  await possible.getByRole('button', { name: 'Select all', exact: true }).click();
+  await expect(possible.getByRole('checkbox', { checked: true })).toHaveCount(23);
+  await possible.getByRole('button', { name: 'Deselect all', exact: true }).click();
+  await expect(possible.getByRole('checkbox', { checked: true })).toHaveCount(0);
+  await expect(possible.getByRole('button', { name: 'Add selected to Amy', exact: true })).toBeDisabled();
+  await possible.getByRole('button', { name: 'Select all', exact: true }).click();
   await possible.getByRole('button', { name: 'Add selected to Amy (23)', exact: true }).click();
   await expect(view.getByText('Added 23 matches to Amy. Now 25 photos.', { exact: true })).toBeVisible();
   await expect(page.locator('.picture')).toHaveCount(25);

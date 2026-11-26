@@ -351,6 +351,9 @@ class SemanticIndex:
         # Images the last run couldn't read, which don't keep the folder from being ready.
         self._unreadable = frozenset()
         self._matrix = None
+        self._document_lock = threading.Lock()
+        self._document_features = None
+        self._document_cache = None
         with connect(self.directory) as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS semantic_embeddings (
@@ -513,6 +516,22 @@ class SemanticIndex:
         matrix = numpy.stack([numpy.frombuffer(vector, dtype="<f4") for _, vector in rows]) if rows else None
         self._matrix = (version, ids, matrix)
         return ids, matrix
+
+    def documents(self):
+        """Classify saved vectors on demand, without decoding or re-indexing photos."""
+        from server.documents import OTHER, PAPERWORK, classify
+
+        with self._document_lock:
+            ids, matrix = self.embeddings()
+            if matrix is None or not ids:
+                return []
+            if self._document_cache is not None and self._document_cache[0] is matrix:
+                return self._document_cache[1]
+            if self._document_features is None:
+                self._document_features = self.encoder.features(text=[*PAPERWORK, *OTHER])
+            result = [ids[index] for index in classify(matrix, self._document_features)]
+            self._document_cache = (matrix, result)
+            return result
 
     def search(self, text: str = "", image_id: str = "", image_bytes: bytes | None = None) -> list[tuple[str, float]]:
         """Return the indexed images that match, ranked by cosine similarity, best first."""

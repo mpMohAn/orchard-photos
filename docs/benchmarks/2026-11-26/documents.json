@@ -1,0 +1,44 @@
+{
+  "seconds": 20.31,
+  "selected": [
+    "receipt",
+    "certificate",
+    "letter"
+  ],
+  "samples": [
+    {
+      "name": "receipt",
+      "paperwork": 0.15695279836654663,
+      "other": 0.08275023102760315
+    },
+    {
+      "name": "certificate",
+      "paperwork": 0.14678692817687988,
+      "other": 0.07890166342258453
+    },
+    {
+      "name": "letter",
+      "paperwork": 0.13411806523799896,
+      "other": 0.08662642538547516
+    },
+    {
+      "name": "website",
+      "paperwork": 0.09717927128076553,
+      "other": 0.1338958591222763
+    },
+    {
+      "name": "landscape",
+      "paperwork": 0.06536241620779037,
+      "other": 0.08907904475927353
+    }
+  ],
+  "scope": "Generated samples using the real existing SigLIP 2 encoders; not a representative-library accuracy benchmark.",
+  "secondsScope": "Combined cold text- and image-feature inference for the sample validation; not Documents collection latency.",
+  "classification": {
+    "minimumPaperworkSimilarity": 0.09,
+    "minimumMarginOverOther": 0.01,
+    "scoreBatchSize": 256,
+    "reusesExistingImageEmbeddings": true
+  },
+  "backendTestsPassed": 101
+}
