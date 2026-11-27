@@ -33,6 +33,8 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
   const [clearConfirmed, setClearConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [stateError, setStateError] = useState('');
+  const [suggestionsError, setSuggestionsError] = useState('');
   const stateRequest = useRef(0);
   const suggestionRequest = useRef(0);
   const people = useMemo(() => [...(state?.people ?? [])].sort((left, right) => {
@@ -52,17 +54,17 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
     const version = stateRequest.current;
     try {
       const result = await request<State>('/api/people');
-      if (version === stateRequest.current) setState(result);
+      if (version === stateRequest.current) { setState(result); setStateError(''); }
     }
-    catch (e) { setError((e as Error).message); }
+    catch (e) { if (version === stateRequest.current) setStateError((e as Error).message); }
   };
   useEffect(() => {
     const controller = new AbortController();
     const load = () => {
       const version = stateRequest.current;
       return request<State>('/api/people', { signal: controller.signal }).then(data => {
-        if (!controller.signal.aborted && version === stateRequest.current) setState(data);
-      }, e => { if (!controller.signal.aborted) setError((e as Error).message); });
+        if (!controller.signal.aborted && version === stateRequest.current) { setState(data); setStateError(''); }
+      }, e => { if (!controller.signal.aborted && version === stateRequest.current) setStateError((e as Error).message); });
     };
     void load(); const timer = setInterval(() => void load(), 2500);
     return () => { controller.abort(); clearInterval(timer); };
@@ -82,11 +84,11 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
   useEffect(() => {
     const controller = new AbortController();
     const version = ++suggestionRequest.current;
-    setSuggestions(null); setMatches(new Set()); setReviewedBatch(false);
+    setSuggestions(null); setSuggestionsError(''); setMatches(new Set()); setReviewedBatch(false);
     if (!person || !selected?.name) return () => controller.abort();
     request<Suggestions>(`/api/people/suggestions?person=${person}`, { signal: controller.signal }).then(data => {
       if (!controller.signal.aborted && version === suggestionRequest.current) setSuggestions(data);
-    }, e => { if (!controller.signal.aborted && version === suggestionRequest.current) setError((e as Error).message); });
+    }, e => { if (!controller.signal.aborted && version === suggestionRequest.current) setSuggestionsError((e as Error).message); });
     return () => controller.abort();
   }, [person, selected?.name, suggestionRevision]);
   const update = async (values: Record<string, unknown>) => {
@@ -138,8 +140,9 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
     <header className="people-heading"><div>{person && <button className="text-button" onClick={() => setPerson('')}><ArrowLeft />People</button>}<h1>{selected ? selected.name || 'Unnamed person' : 'People'}</h1></div>
       {state?.enabled && <div className="people-progress"><span role="status">{state.processed.toLocaleString()} of {state.total.toLocaleString()} photos checked{state.paused ? ' · Paused' : state.state === 'loading' ? ' · Setting up' : state.state === 'indexing' ? ' · Processing' : state.state === 'waiting' ? ' · Waiting for processing time' : ''}</span><button className="text-button" disabled={busy} onClick={() => void update({ action: state.paused ? 'resume' : 'pause' })}>{state.paused ? 'Resume' : 'Pause'}</button>{state.state === 'error' && <button className="text-button" disabled={busy} onClick={() => void update({ action: 'resume' })}>Retry</button>}</div>}
     </header>
+    {stateError && <p className="error-copy" role="alert">{stateError} <button className="text-button" onClick={() => void refresh()}>Retry People</button></p>}
     {error || state?.error ? <p className="error-copy" role="alert">{error || state?.error}</p> : null}
-    {!state ? <p role="status">Loading People…</p> : !state.enabled ? <div className="people-setup"><Users /><h2>Find the people in your photos</h2><p>Group similar faces on this Mac, then add names and correct matches.</p><p className="muted">Setup downloads about 39 MB of face models once. Face processing uses up to two CPU threads and saves progress as it goes.</p><label className="check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /><span>Enable local face processing for this library.</span></label><button className="text-button primary" disabled={!consent || busy} onClick={() => void update({ action: 'enable', consent: true })}>Enable People</button></div>
+    {!state ? !stateError && <p role="status">Loading People…</p> : !state.enabled ? <div className="people-setup"><Users /><h2>Find the people in your photos</h2><p>Group similar faces on this Mac, then add names and correct matches.</p><p className="muted">Setup downloads about 39 MB of face models once. Face processing uses up to two CPU threads and saves progress as it goes.</p><label className="check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /><span>Enable local face processing for this library.</span></label><button className="text-button primary" disabled={!consent || busy} onClick={() => void update({ action: 'enable', consent: true })}>Enable People</button></div>
     : selected ? <>
       <div className="people-edit"><form onSubmit={event => { event.preventDefault(); void update({ action: 'name', person, name }); }}><label htmlFor="person-name">Name</label><input id="person-name" value={name} maxLength={80} onChange={event => setName(event.target.value)} placeholder="Add a name" /><button className="text-button secondary" disabled={busy || !name.trim()}>Save name</button></form>
         {!!mergeTargets.length && <button className="text-button secondary" disabled={busy} onClick={() => setPicker('merge')}>Same person? Merge groups</button>}
@@ -148,7 +151,7 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
       {feedback && <p role="status">{feedback}</p>}
       {selected.name && <section className="possible-matches" aria-label="Possible matches">
         <div className="people-heading"><h2>Possible matches</h2><button className="text-button" disabled={busy} onClick={() => { setFeedback(''); setSuggestionRevision(value => value + 1); }}>Check again</button></div>
-        {!suggestions ? <p role="status">Checking saved faces…</p> : !suggestions.items.length ? <><p className="muted">{reviewedBatch ? 'This batch has been reviewed.' : 'No additional groups to suggest right now.'}</p>{reviewedBatch && <button className="text-button secondary" disabled={busy} onClick={() => setSuggestionRevision(value => value + 1)}>Show more possible matches</button>}</> : <>
+        {suggestionsError ? <p className="error-copy" role="alert">{suggestionsError} <button className="text-button" disabled={busy} onClick={() => setSuggestionRevision(value => value + 1)}>Retry matches</button></p> : !suggestions ? <p role="status">Checking saved faces…</p> : !suggestions.items.length ? <><p className="muted">{reviewedBatch ? 'This batch has been reviewed.' : 'No additional groups to suggest right now.'}</p>{reviewedBatch && <button className="text-button secondary" disabled={busy} onClick={() => setSuggestionRevision(value => value + 1)}>Show more possible matches</button>}</> : <>
           <p>Review these groups before adding them to {selected.name}. Choose Different person to dismiss a group.</p>
           <button className="text-button secondary" disabled={busy} onClick={() => setMatches(matches.size === suggestions.items.length ? new Set() : new Set(suggestions.items.map(item => item.id)))}>{matches.size === suggestions.items.length ? 'Deselect all' : 'Select all'}</button>
           <div className="possible-match-grid">{suggestions.items.map((candidate, index) => <div className="possible-match" key={candidate.id}>
@@ -171,6 +174,7 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
       })}</div></details>
       {collection.pending && <p className="collection-update" role="status">New or updated photos are available. <button className="text-button secondary" onClick={collection.refresh}>Refresh photos</button></p>}
       {collection.error && <p role="alert">{collection.error} <button className="text-button" onClick={collection.refresh}>Retry photos</button></p>}
+      {collection.loading && !collection.data && <p role="status">Loading photos…</p>}
       <CollectionGallery collection={collection} preview={preview} onOpen={onOpen} />{collection.data?.hasMore && <button className="text-button secondary" disabled={busy || collection.loadingMore} onClick={() => void collection.loadMore()}>Load more photos</button>}
     </> : <>
       {!state.people.length ? <div className="people-empty"><Users /><h2>{state.processed < state.total ? 'Looking for faces' : 'No face groups yet'}</h2><p className="muted">Groups appear as photos are processed. Small, blurred, or turned-away faces may be missed.</p></div> : <div className="people-grid">{people.map(item => <button className="person-card" key={item.id} onClick={() => setPerson(item.id)}><img loading="lazy" decoding="async" src={`/api/people/face/${item.cover}`} alt="" /><strong>{item.name || 'Add a name'}</strong><span>{item.photos.toLocaleString()} {item.photos === 1 ? 'photo' : 'photos'}</span></button>)}</div>}

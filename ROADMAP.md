@@ -215,10 +215,10 @@ The user requested a work plan, appropriate development tools, and small project
 
 | Order | Workstream | Deliverable and acceptance | Status |
 |---|---|---|---|
-| 1 | Reproducible development | Storybook + MSW scenarios for People and Documents; focused real-backend workflow commands; axe accessibility check; read-only development doctor. Verify tools with generated data and keep them out of app packaging. | Installed and validated locally; hosted CI pending |
+| 1 | Reproducible development | Storybook + MSW scenarios for People and Documents; focused real-backend workflow commands; axe accessibility check; read-only development doctor. Verify tools with generated data and keep them out of app packaging. | Installed and validated locally; hosted CI passed |
 | 2 | Collection correctness | Reproduce then fix collection preview Next/Previous and pagination resets during People/document indexing. Tests must cover more than 80 photos, updates while browsing, loaded pages and the active photo. | Implemented and validated locally |
 | 3 | Performance | Measure first and cached Documents loads, then evaluate a validated persistent text-feature cache and collection-query cost. Compare on the same Intel workload; retain index invalidation and avoid another image-processing pass. | Implemented and measured locally |
-| 4 | UI refinement | Review isolated loading, empty, error, selection and narrow-screen states; add stable visual baselines once behavior is accepted. Adopt new UI primitives only for a demonstrated need. | Planned |
+| 4 | UI refinement | Review isolated loading, empty, error, selection and narrow-screen states; add stable visual baselines once behavior is accepted. Adopt new UI primitives only for a demonstrated need. | Recovery fixes implemented; state review in progress |
 
 Storybook and MSW supply controlled scenarios, not proof of backend correctness. Real API and database tests remain necessary. Playwright traces should accompany failures. axe catches common automated accessibility failures; manual keyboard and screen-reader checks remain separate. The existing broad smoke test stays as integration coverage while focused workflows are introduced.
 
@@ -235,3 +235,9 @@ Fixed public Documents prompt vectors are cached atomically under the model cach
 A same-catalog comparison in two fresh processes measured 6.6382 seconds without the prompt cache and 0.1868 seconds with it, with identical classifications and neither model loaded in the cached process. This is one local comparison, not an accuracy or throughput benchmark. [Measurement](docs/benchmarks/2026-11-27/document-cache.json). Representative accuracy and larger-library acceptance remain open.
 
 Validation for this follow-up: 106 affected backend tests, four focused collection workflows, the broad browser smoke and two isolated component/accessibility checks passed; build, lint and TypeScript checks passed. The 85-photo regressions insert another photo ahead of the page cursor while a preview is open, navigate across the 80-photo boundary, verify the active photo and thumbnail position, preserve loaded pages through further polling, and apply an explicit refresh. The opt-in 10,000-photo browser check remains separate and was not run in this follow-up.
+
+## State recovery follow-up — 2026-11-27
+
+The next UI-refinement pass fixes People request recovery before visual baselines. Failed suggestions now show an error and Retry matches rather than indefinitely saying Checking saved faces. People state-fetch errors have their own Retry People action and clear after successful retry or polling, without hiding errors from other actions. First-load photo requests show a loading status. Generated scenarios cover both recovery paths. Narrow-window checks cover selection, assigned-person indication, picker overflow, Escape/focus return and automated accessibility at 320, 375, 414 and 768 pixels.
+
+The layout and styling system are retained. Documents' complete state review and visual baseline approval remain open; this follow-up does not mark the entire UI-refinement workstream complete.

@@ -43,3 +43,18 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 export const NamedAndUnnamed: Story = {};
 export const NoFaces: Story = { beforeEach() { people = []; } };
+
+let stateAttempts = 0;
+export const RecoverLoading: Story = {
+  beforeEach() { stateAttempts = 0; },
+  parameters: { msw: { handlers: [http.get('/api/people', () => ++stateAttempts === 1
+    ? HttpResponse.json({ error: 'People could not be loaded.' }, { status: 503 })
+    : HttpResponse.json(state())), ...handlers.filter(handler => handler.info.path !== '/api/people')] } },
+};
+let matchAttempts = 0;
+export const RecoverMatches: Story = {
+  beforeEach() { matchAttempts = 0; },
+  parameters: { msw: { handlers: [http.get('/api/people/suggestions', () => ++matchAttempts === 1
+    ? HttpResponse.json({ error: 'Matches could not be loaded.' }, { status: 503 })
+    : HttpResponse.json({ items: [{ id: 'unnamed', photos: 1, cover: 'face-2', faces: ['face-2'], score: .8 }], total: 1 })), ...handlers.filter(handler => !handler.info.path.toString().includes('suggestions'))] } },
+};
