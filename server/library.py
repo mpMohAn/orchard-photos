@@ -291,6 +291,13 @@ class Library:
                 own = db.execute('SELECT coalesce((SELECT group_id FROM image_groups WHERE image_id=?), ?)', (reference, reference)).fetchone()[0]
             rows = [row for row in self.tiles(where, values) if row['id'] in ranking]
             rows.sort(key=lambda row: (row['group'] == own, ranking[row['id']]), reverse=True)
+        after = params.get('after', '')
+        if after:
+            if not IMAGE_ID.fullmatch(after) or order != 'newest' or not (documents or params.get('person')):
+                raise ValueError('Choose a valid collection cursor.')
+            offset = next((index + 1 for index, row in enumerate(rows) if row['id'] == after), None)
+            if offset is None:
+                raise ValueError('This collection changed. Refresh photos before loading more.')
         return {'items': [dict(row) for row in rows[offset:offset + limit]], 'total': len(rows), 'offset': offset,
                 'hasMore': offset + limit < len(rows)}
 

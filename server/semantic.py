@@ -519,7 +519,7 @@ class SemanticIndex:
 
     def documents(self):
         """Classify saved vectors on demand, without decoding or re-indexing photos."""
-        from server.documents import OTHER, PAPERWORK, classify
+        from server.documents import classify, text_features
 
         with self._document_lock:
             ids, matrix = self.embeddings()
@@ -528,7 +528,7 @@ class SemanticIndex:
             if self._document_cache is not None and self._document_cache[0] is matrix:
                 return self._document_cache[1]
             if self._document_features is None:
-                self._document_features = self.encoder.features(text=[*PAPERWORK, *OTHER])
+                self._document_features = text_features(self.encoder, [MODEL, REVISION, TEXT, MAX_TOKENS], matrix.shape[1])
             result = [ids[index] for index in classify(matrix, self._document_features)]
             self._document_cache = (matrix, result)
             return result

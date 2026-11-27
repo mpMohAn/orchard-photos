@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ArrowLeft, Check, Users } from 'lucide-react';
-import Gallery from './Gallery';
-import { post, request, type Picture, type Results } from './types';
+import CollectionGallery from './CollectionGallery';
+import type { CollectionPreview } from './CollectionGallery';
+import useCollection from './useCollection';
+import { post, request, type Picture } from './types';
 
 interface Person { id: string; name: string; photos: number; cover: string }
 interface Face { id: string; image_id: string; box: string; person?: string; name?: string }
@@ -11,13 +13,11 @@ interface State { enabled: boolean; paused: boolean; state: string; error: strin
 
 const personNames = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
-export default function People({ onOpen }: { onOpen: (picture: Picture) => void }) {
+export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (picture: Picture) => void; preview?: CollectionPreview; revision?: number }) {
   const [state, setState] = useState<State | null>(null);
   const [person, setPerson] = useState('');
   const [faces, setFaces] = useState<Face[]>([]);
   const [memberRevision, setMemberRevision] = useState(0);
-  const [pictures, setPictures] = useState<Picture[]>([]);
-  const [more, setMore] = useState(false);
   const [name, setName] = useState('');
   const [picker, setPicker] = useState<string | null>(null);
   const [expandedPerson, setExpandedPerson] = useState('');
@@ -33,7 +33,6 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
   const [clearConfirmed, setClearConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const photoRequest = useRef(0);
   const stateRequest = useRef(0);
   const suggestionRequest = useRef(0);
   const people = useMemo(() => [...(state?.people ?? [])].sort((left, right) => {
@@ -44,6 +43,8 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
     return right.photos - left.photos || left.id.localeCompare(right.id);
   }), [state?.people]);
   const selected = people.find(item => item.id === person);
+  const collection = useCollection({ person }, `${revision}:${selected?.photos}:${selected?.name}`, memberRevision, !!person);
+  const faceScope = useRef('');
   const mergeTargets = people.filter(item => item.id !== person && !!item.name.trim());
   const pickerFace = faces.find(face => face.id === picker);
   const assignedPerson = pickerFace?.person ?? person;
@@ -72,11 +73,10 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
   }, [person, selected?.name]);
   useEffect(() => {
     const controller = new AbortController();
-    photoRequest.current += 1;
-    setFaces([]); setPictures([]);
+    if (faceScope.current !== person) { setFaces([]); faceScope.current = person; }
     if (!person) return () => controller.abort();
     request<Face[]>(`/api/people/members?person=${person}`, { signal: controller.signal }).then(data => { if (!controller.signal.aborted) setFaces(data); }, e => { if (!controller.signal.aborted) setError((e as Error).message); });
-    request<Results>(`/api/images?person=${person}&limit=80`, { signal: controller.signal }).then(data => { if (!controller.signal.aborted) { setPictures(data.items); setMore(data.hasMore); } }, e => { if (!controller.signal.aborted) setError((e as Error).message); });
+
     return () => controller.abort();
   }, [person, state?.processed, selected?.photos, selected?.name, memberRevision]);
   useEffect(() => {
@@ -112,7 +112,7 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
       } else setSuggestionRevision(value => value + 1);
       const resolved = result.selectedPerson ?? person;
       if (resolved && !result.people.some(item => item.id === resolved)) {
-        setPerson(''); setFaces([]); setPictures([]);
+        setPerson(''); setFaces([]);
       } else if (resolved) {
         setPerson(resolved);
         if (result.selectedPerson && values.action !== 'match' && values.action !== 'reject') setExpandedPerson(resolved);
@@ -133,16 +133,6 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
       ? { action: 'merge', source: person, target }
       : { action: 'assign', face: picker, person: target, name: newName, scope: applyGroup ? 'group' : 'face' });
     if (success) setPicker(null);
-  };
-  const loadMore = async () => {
-    const generation = photoRequest.current;
-    setBusy(true);
-    try {
-      const data = await request<Results>(`/api/images?person=${person}&limit=80&offset=${pictures.length}`);
-      if (generation !== photoRequest.current) return;
-      setPictures(previous => [...previous, ...data.items]); setMore(data.hasMore);
-    } catch (e) { setError((e as Error).message); }
-    finally { setBusy(false); }
   };
   return <section className="people-page" aria-label="People">
     <header className="people-heading"><div>{person && <button className="text-button" onClick={() => setPerson('')}><ArrowLeft />People</button>}<h1>{selected ? selected.name || 'Unnamed person' : 'People'}</h1></div>
@@ -179,7 +169,9 @@ export default function People({ onOpen }: { onOpen: (picture: Picture) => void 
         const assignedName = selected?.name || face.name || '';
         return <div key={face.id}><img loading="lazy" decoding="async" src={`/api/people/face/${face.id}`} alt="Detected face" /><span className="face-assignment" data-named={!!assignedName || undefined}>{assignedName && <Check />}{assignedName || 'Unnamed person'}</span><button className="text-button" disabled={busy} onClick={() => setPicker(face.id)}>{assignedName ? 'Change person' : 'Name or match person'}</button><button className="text-button" disabled={busy} onClick={() => void update({ action: 'separate', face: face.id })}>Separate face</button><button className="text-button" disabled={busy} onClick={() => void update({ action: 'ignore', face: face.id })}>Not a face</button></div>;
       })}</div></details>
-      {!!pictures.length && <Gallery items={pictures} sections onOpen={index => onOpen(pictures[index])} />}{more && <button className="text-button secondary" disabled={busy} onClick={() => void loadMore()}>Load more photos</button>}
+      {collection.pending && <p className="collection-update" role="status">New or updated photos are available. <button className="text-button secondary" onClick={collection.refresh}>Refresh photos</button></p>}
+      {collection.error && <p role="alert">{collection.error} <button className="text-button" onClick={collection.refresh}>Retry photos</button></p>}
+      <CollectionGallery collection={collection} preview={preview} onOpen={onOpen} />{collection.data?.hasMore && <button className="text-button secondary" disabled={busy || collection.loadingMore} onClick={() => void collection.loadMore()}>Load more photos</button>}
     </> : <>
       {!state.people.length ? <div className="people-empty"><Users /><h2>{state.processed < state.total ? 'Looking for faces' : 'No face groups yet'}</h2><p className="muted">Groups appear as photos are processed. Small, blurred, or turned-away faces may be missed.</p></div> : <div className="people-grid">{people.map(item => <button className="person-card" key={item.id} onClick={() => setPerson(item.id)}><img loading="lazy" decoding="async" src={`/api/people/face/${item.cover}`} alt="" /><strong>{item.name || 'Add a name'}</strong><span>{item.photos.toLocaleString()} {item.photos === 1 ? 'photo' : 'photos'}</span></button>)}</div>}
     </>}

@@ -4,6 +4,7 @@ import type { Details, Filters, Picture, Results } from './types';
 import { dateLabel, downloadUrl, fileName, filterParams, folderOf, imageUrl, plural, post, request, sizeLabel, typeLabel } from './types';
 
 interface Props {
+  scope?: Record<string, string>;
   items: Picture[]; index: number; total: number; hasMore: boolean; loadingMore: boolean; pageError: string; rootName: string; platform: string; filters: Filters;
   /** The Photos library has no folders, and its photos are shown in Photos rather than Finder. */
   photos: boolean;
@@ -14,7 +15,8 @@ const CRUMBS = 3;
 // Browsers refuse canvases much larger than this.
 const CLIPBOARD_PIXELS = 50_000_000;
 
-export default function Viewer({ items, index, total, hasMore, loadingMore, pageError, rootName, platform, filters, photos, onChange, onClose, onSimilar, onFolder }: Props) {
+export default function Viewer({ scope, items, index, total, hasMore, loadingMore, pageError, rootName, platform, filters, photos, onChange, onClose, onSimilar, onFolder }: Props) {
+  const scopeQuery = new URLSearchParams(scope).toString();
   const dialog = useRef<HTMLDialogElement>(null);
   const closing = useRef(false);
   const mounted = useRef(true);
@@ -74,11 +76,11 @@ export default function Viewer({ items, index, total, hasMore, loadingMore, page
     setMembers([]); setShown(0);
     if (front.members < 2) return;
     const controller = new AbortController();
-    request<Results>(`/api/images?${new URLSearchParams({ ...filterParams(filters), group: front.group })}`, { signal: controller.signal })
+    request<Results>(`/api/images?${new URLSearchParams({ ...filterParams(filters), group: front.group })}&${scopeQuery}`, { signal: controller.signal })
       .then(data => { setMembers(data.items); setShown(Math.max(0, data.items.findIndex(member => member.id === front.id))); })
       .catch(e => { if (e.name !== 'AbortError') setError(e.message); });
     return () => controller.abort();
-  }, [front.id, front.group, front.members, filters]);
+  }, [front.id, front.group, front.members, filters, scopeQuery]);
   const show = async (path: string) => { setError(''); try { await post(`/api/images/${item.id}/reveal`, { path }); } catch (e) { setError((e as Error).message); } };
   const copy = async () => {
     const id = item.id;

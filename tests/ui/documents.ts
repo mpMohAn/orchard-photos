@@ -14,7 +14,8 @@ export async function checkDocuments(page: Page) {
   } }));
   await page.route('**/api/images?*category=documents*', route => {
     if (fail) return route.fulfill({ status: 503, json: { error: 'Document test unavailable' } });
-    const offset = Number(new URL(route.request().url()).searchParams.get('offset') || 0);
+    const params = new URL(route.request().url()).searchParams;
+    const offset = params.has('after') ? images.findIndex((item: { id: string }) => item.id === params.get('after')) + 1 : Number(params.get('offset') || 0);
     return route.fulfill({ json: { items: empty ? [] : images.slice(offset, Math.min(3, offset + 2)), total: empty ? 0 : 3, offset, hasMore: !empty && offset === 0 } });
   });
   await page.reload();
@@ -25,7 +26,13 @@ export async function checkDocuments(page: Page) {
   await expect(view.locator('.picture')).toHaveCount(3);
   await expect(view.getByRole('button', { name: 'Load more documents' })).toHaveCount(0);
   await view.getByRole('button', { name: /^Open / }).first().click();
-  await expect(page.getByRole('dialog', { name: 'Image viewer' })).toBeVisible();
+  const viewer = page.getByRole('dialog', { name: 'Image viewer' });
+  await expect(viewer).toBeVisible();
+  await expect(viewer.getByRole('button', { name: 'Next image', exact: true })).toBeEnabled();
+  await viewer.getByRole('button', { name: 'Next image', exact: true }).click();
+  await expect(viewer.locator('.viewer-filename')).toHaveText(images[1].path.split('/').at(-1)!);
+  await viewer.getByRole('button', { name: 'Previous image', exact: true }).click();
+  await expect(viewer.locator('.viewer-filename')).toHaveText(images[0].path.split('/').at(-1)!);
   await page.keyboard.press('Escape');
   await page.getByRole('button', { name: 'People', exact: true }).click();
   await expect(view).toHaveCount(0);
@@ -34,7 +41,7 @@ export async function checkDocuments(page: Page) {
   await expect(view.getByRole('alert')).toContainText('Document test unavailable');
   fail = false; empty = true;
   await view.getByRole('button', { name: 'Retry', exact: true }).click();
-  await expect(view.getByText('No paperwork identified yet. Results update as photos are indexed.')).toBeVisible();
+  await expect(view.getByText('No paperwork identified in these photos.')).toBeVisible();
   await page.screenshot({ path: 'test-results/documents-empty.png' });
   await page.unrouteAll({ behavior: 'wait' });
   await page.getByRole('button', { name: /^All photos/ }).click();

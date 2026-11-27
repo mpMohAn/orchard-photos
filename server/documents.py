@@ -31,3 +31,59 @@ def classify(matrix, prompts):
         selected.extend((start + int(index)) for index in np.flatnonzero(
             np.isfinite(scores).all(axis=1) & (positive >= .09) & (positive - negative >= .01)))
     return selected
+
+
+def text_features(encoder, model_key, dimensions):
+    """Persist only fixed public prompt vectors; never cache personal image data here."""
+    import hashlib
+    import json
+    import os
+    from pathlib import Path
+    import tempfile
+
+    import numpy as np
+
+    prompts = [*PAPERWORK, *OTHER]
+    key = hashlib.sha256(json.dumps([model_key, prompts], sort_keys=True).encode()).hexdigest()
+    directory = Path(encoder.cache) / 'document-prompts'
+    path = directory / f'{key}.json'
+
+    def valid(values):
+        return values.shape == (len(prompts), dimensions) and np.isfinite(values).all() and np.allclose(np.linalg.norm(values, axis=1), 1, atol=.001)
+
+    def read():
+        try:
+            if path.stat().st_size <= len(prompts) * dimensions * 32 + 4096:
+                values = np.asarray(json.loads(path.read_text()), dtype=np.float32)
+                if valid(values):
+                    return values
+        except (OSError, ValueError, TypeError, RecursionError):
+            pass
+        return None
+
+    values = read()
+    if values is not None:
+        return values
+    with encoder.lock:
+        values = read()
+        if values is not None:
+            return values
+        values = np.asarray(encoder.features(text=prompts), dtype=np.float32)
+        if not valid(values):
+            raise ValueError('The document model returned invalid text features.')
+        temporary = None
+        try:
+            directory.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(mode='w', dir=directory, suffix='.tmp', delete=False) as stream:
+                temporary = Path(stream.name)
+                json.dump(values.tolist(), stream)
+            os.replace(temporary, path)
+        except OSError:
+            pass  # A read-only model cache still supports classification for this session.
+        finally:
+            if temporary is not None:
+                try:
+                    temporary.unlink(missing_ok=True)
+                except OSError:
+                    pass
+        return values

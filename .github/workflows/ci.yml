@@ -125,6 +125,8 @@ jobs:
         run: npx playwright install-deps chromium
       - name: UI test
         run: npm run test:ui
+      - name: Collection browsing regressions
+        run: npm run test:workflows
       - name: Isolated components and accessibility
         run: npm run test:components
       - name: Keep the report and traces

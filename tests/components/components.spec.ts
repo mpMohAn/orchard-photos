@@ -13,7 +13,7 @@ test('People scenario supports adding a suggested group without a Python server'
 
 test('Documents empty scenario has no automated WCAG A/AA violations', async ({ page }) => {
   await page.goto('/iframe.html?id=orchard-documents--empty&viewMode=story');
-  await expect(page.getByText('No paperwork identified yet. Results update as photos are indexed.')).toBeVisible();
+  await expect(page.getByText('No paperwork identified in these photos.')).toBeVisible();
   const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21aa']).analyze();
   expect(results.violations).toEqual([]);
 });

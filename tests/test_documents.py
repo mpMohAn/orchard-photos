@@ -71,3 +71,58 @@ class DocumentTests(unittest.TestCase):
         self.assertFalse(two['hasMore'])
         self.assertEqual({one['items'][0]['id'], two['items'][0]['id']}, {first, second})
         self.assertEqual(self.library.pictures({'category': 'documents', 'q': '2.png'})['total'], 1)
+
+    def test_prompt_vectors_survive_new_index_instances_without_loading_encoder(self):
+        from server.semantic import SemanticIndex
+        image = self.seed(1, [.3, .1, .9])
+        self.assertEqual(self.semantic.documents(), [image])
+        encoder = Encoder(self.semantic.encoder.cache)
+        encoder.features = Mock(side_effect=AssertionError('Text model must stay unloaded'))
+        reopened = SemanticIndex(self.library.directory, encoder)
+        self.assertEqual(reopened.documents(), [image])
+        encoder.features.assert_not_called()
+
+    def test_corrupt_prompt_cache_is_rebuilt_and_model_keys_do_not_mix(self):
+        from server.documents import text_features
+        encoder = self.semantic.encoder
+        text_features(encoder, ['first-model'], 3)
+        path = next((encoder.cache / 'document-prompts').glob('*.json'))
+        for body in ('not json', '[[0,0,0]]', '[["invalid"]]'):
+            path.write_text(body)
+            np.testing.assert_array_equal(text_features(encoder, ['first-model'], 3), self.prompts)
+        self.assertEqual(encoder.features.call_count, 4)
+        text_features(encoder, ['second-model'], 3)
+        self.assertEqual(encoder.features.call_count, 5)
+        self.assertEqual(len(list(path.parent.glob('*.json'))), 2)
+
+    def test_read_only_prompt_cache_does_not_break_document_results(self):
+        from unittest.mock import patch
+        image = self.seed(1, [.3, .1, .9])
+        with patch('os.replace', side_effect=PermissionError('Read-only cache')):
+            self.assertEqual(self.semantic.documents(), [image])
+        self.assertEqual(list((self.semantic.encoder.cache / 'document-prompts').glob('*.tmp')), [])
+
+    def test_cursor_keeps_paging_stable_when_new_photos_arrive_before_it(self):
+        first = self.seed(1, [.3, .1, .9])
+        second = self.seed(2, [.3, .1, .9])
+        page = self.library.pictures({'category': 'documents', 'limit': '1'})
+        self.assertEqual(page['items'][0]['id'], first)
+        self.seed(0, [.3, .1, .9])
+        next_page = self.library.pictures({'category': 'documents', 'limit': '1', 'after': first})
+        self.assertEqual(next_page['items'][0]['id'], second)
+        self.assertFalse(next_page['hasMore'])
+        for cursor in ('bad', 'f' * 64):
+            with self.assertRaises(ValueError):
+                self.library.pictures({'category': 'documents', 'after': cursor})
+
+    def test_cached_prompts_do_not_wait_for_an_encoder_busy_indexing(self):
+        from unittest.mock import MagicMock
+
+        from server.documents import text_features
+        encoder = self.semantic.encoder
+        text_features(encoder, ['busy-model'], 3)
+        blocked = MagicMock()
+        blocked.__enter__.side_effect = AssertionError('Do not wait for the inference lock')
+        encoder.lock = blocked
+        np.testing.assert_array_equal(text_features(encoder, ['busy-model'], 3), self.prompts)
+        self.assertEqual(encoder.features.call_count, 1)

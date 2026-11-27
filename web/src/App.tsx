@@ -80,6 +80,7 @@ export default function App() {
   const [offline, setOffline] = useState(false);
   const [panel, setPanel] = useState<PanelName | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
+  const [collectionViewerOpen, setCollectionViewerOpen] = useState(false);
   const [peopleOpen, setPeopleOpen] = useState(false);
   const [documentsOpen, setDocumentsOpen] = useState(false);
   useEffect(() => { setPeopleOpen(false); setDocumentsOpen(false); }, [root]);
@@ -145,8 +146,8 @@ export default function App() {
   const previousRevision = useRef<string>('');
   const viewerOpen = useRef(false);
   const refreshPending = useRef(false);
-  viewerOpen.current = selected !== null || picked !== null || duplicatesOpen;
-  useEffect(() => { if (selected === null && picked === null && !duplicatesOpen && refreshPending.current) { refreshPending.current = false; setLive(n => n + 1); } }, [selected, picked, duplicatesOpen]);
+  viewerOpen.current = selected !== null || picked !== null || duplicatesOpen || collectionViewerOpen;
+  useEffect(() => { if (selected === null && picked === null && !duplicatesOpen && !collectionViewerOpen && refreshPending.current) { refreshPending.current = false; setLive(n => n + 1); } }, [selected, picked, duplicatesOpen, collectionViewerOpen]);
   useEffect(() => { document.documentElement.dataset.theme = theme; savePreferences({ theme, filters, sort, view, root }); }, [theme, filters, sort, view, root]);
 
   const clearSearch = useCallback(() => { setQuery(''); setSubmitted(''); setAskedMode(null); setSimilar(''); setUpload(null); }, []);
@@ -312,7 +313,7 @@ export default function App() {
       if (undo && !editing && stepSearch(!e.shiftKey)) { e.preventDefault(); return; }
       if (!(slash || command) || !input) return;
       e.preventDefault();
-      flushSync(() => { setSelected(null); setPicked(null); setPanel(null); setDuplicatesOpen(false); });
+      flushSync(() => { setSelected(null); setPicked(null); setPanel(null); setDuplicatesOpen(false); setPeopleOpen(false); setDocumentsOpen(false); });
       input.focus(); input.select();
     };
     window.addEventListener('paste', paste); window.addEventListener('keydown', keyboard);
@@ -358,6 +359,7 @@ export default function App() {
   const scanLeft = useRemaining(scanBusy && scan?.changed ? `scan:${root}` : '', scan?.done ?? 0, scan?.changed ?? 0);
   const searchLeft = useRemaining(search?.state === 'downloading' ? 'download' : search?.state === 'indexing' ? `index:${root}` : '', search?.state === 'downloading' ? search.received ?? 0 : search?.indexed ?? 0, search?.state === 'downloading' ? search.size ?? 0 : search?.total ?? 0);
   useEffect(() => { if (search?.state !== 'error') setSeenError(''); else if (panel === 'library') setSeenError(search.error ?? ''); }, [search?.state, search?.error, panel]);
+  const collectionPreview = { rootName: folder?.name ?? '', platform: status?.platform ?? '', filters: defaults, photos: !!folder?.photos, onSimilar: visualReady ? findSimilar : null, onFolder: showFolder, onVisibilityChange: setCollectionViewerOpen };
   return <div data-selecting={selecting || undefined} className={ready ? (mapped ? 'app workspace map-view' : 'app workspace') : 'app'} onDragEnter={e => { if (ready && droppable(e)) { e.preventDefault(); dragDepth.current++; setDragging(true); } }} onDragOver={e => { if (!ready || !droppable(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; setOverSearch(nearSearch(e.clientY)); }} onDragLeave={() => { dragDepth.current--; if (dragDepth.current <= 0) { setDragging(false); setOverSearch(false); } }} onDrop={e => { if (!ready) return; e.preventDefault(); dragDepth.current = 0; setDragging(false); setOverSearch(false); if (!nearSearch(e.clientY)) return; const id = e.dataTransfer.getData(IMAGE_DRAG); const file = e.dataTransfer.files[0]; if (IMAGE_ID.test(id)) findSimilar(id); else if (file) searchWithImage(file); }}>
     {ready && <LibrarySidebar peopleOpen={peopleOpen} documentsOpen={documentsOpen} onDocuments={() => { setPeopleOpen(false); setDocumentsOpen(true); setView('grid'); setSelecting(false); setNavigationOpen(false); setPanel(null); }} onPeople={() => { setDocumentsOpen(false); setPeopleOpen(true); setView('grid'); setSelecting(false); setNavigationOpen(false); }} status={status!} folder={filters.folder} open={navigationOpen} exploring={mapped} onExplore={() => { setPeopleOpen(false); setDocumentsOpen(false); setView('map'); setNavigationOpen(false); }} onSearch={() => { setPeopleOpen(false); setDocumentsOpen(false); setView('grid'); setMode('hybrid'); setNavigationOpen(false); searchRef.current?.focus(); setPanel(null); }} onAll={() => { setPeopleOpen(false); setDocumentsOpen(false); setView('grid'); reset(); setNavigationOpen(false); }} onFolder={path => { showFolder(path); window.scrollTo(0, 0); setNavigationOpen(false); }} onChoose={() => setPanel('folder')} onOpened={applyStatus} onRefresh={refreshStatus} onDuplicates={() => { setDuplicatesOpen(true); setNavigationOpen(false); setPanel(null); }} />}
     <header inert={selecting} ref={headerRef} className="header" data-workspace={ready || undefined}>
@@ -377,7 +379,7 @@ export default function App() {
       {offline && <div className="notice error" role="alert"><span>{APP_NAME} is not responding. If you quit it or closed its Terminal window, start it again.</span><button className="text-button secondary" onClick={refreshStatus}>Retry</button></div>}
       {status && !folder ? <div className="empty welcome"><Mark className="welcome-mark" /><h1>Choose a folder of images</h1><p>{APP_NAME} shows every image inside it, including subfolders, and keeps its own cache. Your files are never changed.</p>{status.platform === 'darwin' && !status.photos && <p>Apple Photos libraries are skipped. Export photos to a folder to include them.</p>}<FolderChooser status={status} offerSetup={!status.model.present} onOpened={applyStatus} onSetUp={setUpSearch} /></div>
       : !ready ? <div className="skeleton" aria-label="Loading images">{Array.from({ length: 5 }, (_, i) => <span key={i} />)}</div>
-      : peopleOpen ? <People key={root} onOpen={setPicked} /> : documentsOpen ? <Documents key={root} search={library!.search} revision={library!.revision} onOpen={setPicked} onSetUp={async () => { await post('/api/search/index'); void refreshStatus(); }} /> : mapped ? <Embedding key={root} root={root} filters={filters} highlight={highlight} search={library!.search} model={status!.model} scanning={!!scanBusy} revision={revision + live} filtered={filtered} searching={searching} onOpen={setPicked} onSimilar={findSimilar} onCarry={carry} left={searchLeft} onSetUp={setUpSearch} onReset={reset} /> : <>
+      : peopleOpen ? <People key={root} revision={library!.revision} preview={collectionPreview} /> : documentsOpen ? <Documents key={root} search={library!.search} revision={library!.revision} preview={collectionPreview} onSetUp={async () => { await post('/api/search/index'); void refreshStatus(); }} /> : mapped ? <Embedding key={root} root={root} filters={filters} highlight={highlight} search={library!.search} model={status!.model} scanning={!!scanBusy} revision={revision + live} filtered={filtered} searching={searching} onOpen={setPicked} onSimilar={findSimilar} onCarry={carry} left={searchLeft} onSetUp={setUpSearch} onReset={reset} /> : <>
       {scan?.state === 'error' && <div className="notice error" role="alert"><span>{scan.error}{library!.counts.images ? ' Showing the images from the last scan.' : ''}</span><button className="text-button secondary" onClick={() => setPanel('folder')}>Choose folder</button></div>}
       {error && <div className="notice error" role="alert"><span>{error}</span>{offerSetup ? <button className="text-button secondary" onClick={() => { clearSearch(); setError(''); void setUpSearch(); }}>{SET_UP}</button> : <button className="text-button secondary" onClick={() => setRevision(r => r + 1)}>Retry</button>}</div>}
       {loading && !items.length ? <div className="skeleton" aria-label="Loading images">{Array.from({ length: 5 }, (_, i) => <span key={i} />)}</div>
