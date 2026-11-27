@@ -208,3 +208,20 @@ The user requested Select all / Deselect all in People possible matches and an a
 Documents reuses the current SigLIP 2 image embeddings, with contrasting paperwork and non-paperwork descriptions. Classification runs locally on opening the collection, caches results against the embedding matrix and updates when indexed images change. It does not add a second image-decoding/indexing pass or a model dependency. Results are conservative automatic suggestions, not OCR or PDF/Word-file indexing. Existing visual indexing must be enabled; setup, progress, errors, retry, pagination and normal image previews are provided.
 
 The real model identified generated receipt, certificate and letter samples and excluded generated website and landscape samples. This small synthetic check is not a representative accuracy benchmark. Broader real-library document accuracy remains a review item. The affected catalog, visual-index, document and People backend suites passed (101 tests). Collection UI and batch-selection browser validation are recorded with the delivery evidence.
+
+## Approved development workflow — 2026-11-27
+
+The user requested a work plan, appropriate development tools, and small project-specific helpers. This changes development tooling first; installed-app changes remain separately tested in-place updates.
+
+| Order | Workstream | Deliverable and acceptance | Status |
+|---|---|---|---|
+| 1 | Reproducible development | Storybook + MSW scenarios for People and Documents; focused real-backend workflow commands; axe accessibility check; read-only development doctor. Verify tools with generated data and keep them out of app packaging. | Installed and validated locally; hosted CI pending |
+| 2 | Collection correctness | Reproduce then fix collection preview Next/Previous and pagination resets during People/document indexing. Tests must cover more than 80 photos, updates while browsing, loaded pages and the active photo. | Planned |
+| 3 | Performance | Measure first and cached Documents loads, then evaluate a validated persistent text-feature cache and collection-query cost. Compare on the same Intel workload; retain index invalidation and avoid another image-processing pass. | Planned |
+| 4 | UI refinement | Review isolated loading, empty, error, selection and narrow-screen states; add stable visual baselines once behavior is accepted. Adopt new UI primitives only for a demonstrated need. | Planned |
+
+Storybook and MSW supply controlled scenarios, not proof of backend correctness. Real API and database tests remain necessary. Playwright traces should accompany failures. axe catches common automated accessibility failures; manual keyboard and screen-reader checks remain separate. The existing broad smoke test stays as integration coverage while focused workflows are introduced.
+
+Useful small tools: the development doctor checks runtime/dependency availability and optionally probes the local API, catching the static-preview-without-backend failure. Existing generated-library fixtures should be reused for pagination and indexing benchmarks. A saved-assignment consistency checker and a repeatable performance report command can follow when their target bugs are reproduced. They must default to isolated data or read-only inspection and never repair personal face assignments automatically.
+
+Penpot remains optional for visual planning. shadcn/ui is deferred to avoid an unsolicited styling migration. No additional AI app builder, database replacement or production monitoring service is required for these tasks.

@@ -125,6 +125,8 @@ jobs:
         run: npx playwright install-deps chromium
       - name: UI test
         run: npm run test:ui
+      - name: Isolated components and accessibility
+        run: npm run test:components
       - name: Keep the report and traces
         if: failure()
         uses: actions/upload-artifact@v4
