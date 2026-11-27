@@ -64,6 +64,8 @@ for (const kind of ['People', 'Documents']) {
     const { images, advance } = await prepare(page, kind);
     const view = page.getByRole('region', { name: kind, exact: true });
     await expect(view.getByRole('button', { name: kind === 'People' ? 'Load more photos' : 'Load more documents', exact: true })).toBeVisible();
+    // Wait for ResizeObserver to lay out the virtual gallery before scrolling.
+    await expect.poll(() => view.locator('.gallery').evaluate(element => element.getBoundingClientRect().height)).toBeGreaterThan(1000);
     await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
     const last = images[79].path.split('/').at(-1)!;
     await view.locator(`.picture[data-image-id="${images[79].id}"]`).click();
