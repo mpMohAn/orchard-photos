@@ -126,8 +126,10 @@ jobs:
       - name: UI test
         run: npm run test:ui
       - name: Collection browsing regressions
+        if: ${{ !cancelled() }}
         run: npm run test:workflows
       - name: Isolated components and accessibility
+        if: ${{ !cancelled() }}
         run: npm run test:components
       - name: Keep the report and traces
         if: failure()

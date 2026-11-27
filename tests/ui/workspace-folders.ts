@@ -66,11 +66,13 @@ export async function checkWorkspaceFolders(page: Page) {
   await expect.poll(() => heldPoll).toBe(true);
   await sources.getByLabel('Folder path to add').fill(process.env.ORCHARD_UI_EXTRA!);
   await sources.getByRole('button', { name: 'Add folder', exact: true }).click();
-  await expect(page.locator('.library-meta > p')).toHaveText('7 images');
   await expect(sources.getByRole('button', { name: 'Browse source extra', exact: true })).toBeVisible();
   releasePoll();
   await deliveredPoll;
+  // Scanning may finish after Add folder returns. Release the held poll before
+  // waiting for completion so the next status request can deliver the final count.
   await page.unroute('**/api/status', holdPoll);
+  await expect(page.locator('.library-meta > p')).toHaveText('7 images');
   await page.waitForTimeout(100);
   expect(await sources.getByRole('button', { name: 'Browse source extra', exact: true }).count()).toBe(1);
   await expect(pictures).toHaveCount(7);
