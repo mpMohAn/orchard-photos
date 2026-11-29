@@ -336,8 +336,8 @@ export default function App() {
     if (!ready || mapped || searching) return;
     const controller = new AbortController();
     request<TimelineData>(`/api/timeline?${new URLSearchParams({ ...filterParams(filters), zone: Intl.DateTimeFormat().resolvedOptions().timeZone })}`, { signal: controller.signal })
-      .then(data => setTimeline({ key: timelineKey, data }))
-      .catch(e => { if (e.name !== 'AbortError') setTimeline(null); });
+      .then(data => { if (!controller.signal.aborted && data) setTimeline({ key: timelineKey, data }); })
+      .catch(e => { if (!controller.signal.aborted && e.name !== 'AbortError') setTimeline(null); });
     return () => controller.abort();
   }, [ready, mapped, searching, timelineKey, revision, live]); // eslint-disable-line react-hooks/exhaustive-deps
   const timelineShown = sort === 'newest' && !!timeline && timeline.key === timelineKey && !mapped && !searching && !!items.length && timeline.data.months.length > 1 && timeline.data.total > TIMELINE_MIN;

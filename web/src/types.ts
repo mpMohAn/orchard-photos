@@ -1,4 +1,4 @@
-import app from '../../app.json';
+import app from '../../app.json' with { type: 'json' };
 
 export const APP_NAME = app.name;
 export type SearchMode = 'name' | 'visual' | 'hybrid';
@@ -64,7 +64,11 @@ export const isFiltered = (filters: Filters) => !!filters.folder || !!filters.ty
 
 export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(path, init);
-  const data = await response.json().catch(() => null);
+  const data = await response.json().catch(error => {
+    if (error.name === 'AbortError') throw error;
+    if (response.ok) throw new Error(`${APP_NAME} returned an unreadable response. Retry the request.`);
+    return null;
+  });
   if (!response.ok) throw new Error(data?.error || `${APP_NAME} could not be reached. Check that it is running, then retry.`);
   return data;
 }

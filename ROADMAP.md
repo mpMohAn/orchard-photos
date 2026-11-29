@@ -270,3 +270,11 @@ limits are in [recognition validation](docs/recognition-validation.md).
 This establishes measurement infrastructure; it does not establish representative
 recognition accuracy, implement the proposed decision journal/resource coordinator,
 or change production matching, storage, requirements or the installed app.
+
+The first hosted tooling run exposed an existing folder-switch blank-window crash:
+response-body cancellation was converted to null, which reached the timeline.
+The shared request helper now preserves AbortError and reports unreadable success
+responses; the timeline ignores canceled completions. Nine focused workflows,
+including an injected timeline-body abort, verify the fix. Runtime matching and
+stored identity data are unchanged. This small runtime fix is delivered separately
+from the development-only tools.
