@@ -76,8 +76,10 @@ class IndexingFairnessTests(unittest.TestCase):
             def load(self, cancelled, resource=None):
                 return True
 
-            def encode(self, image):
-                observed()
+            def encode(self, image, cancelled=lambda: False, resource=None):
+                with resource.turn(cancelled) as active:
+                    if active:
+                        observed()
                 return []
         return Face
 

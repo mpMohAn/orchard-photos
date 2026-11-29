@@ -59,6 +59,9 @@ with sqlite3.connect(Path(sys.argv[1])/'library.sqlite') as db:
   await page.locator('.people-grid .person-card').filter({ hasText: 'Alex' }).click();
   await expect(page.locator('.picture')).toHaveCount(2);
   await expect(possible.getByRole('checkbox')).toHaveCount(1);
+  await view.getByRole('button', { name: 'Undo last automatic grouping', exact: true }).click();
+  await expect(page.locator('.picture')).toHaveCount(1);
+  await expect.poll(async () => (await (await page.request.get('/api/images?q=Alex')).json()).total).toBe(1);
   await page.request.post('/api/folder', { data: { path: original } });
   await page.unrouteAll({ behavior: 'wait' });
   await page.reload();

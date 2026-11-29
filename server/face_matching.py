@@ -216,3 +216,13 @@ def destination(db, source, cancelled=lambda: False, resource=None):
                 return None
             target = identity
     return target if target and allowed(db, source, target) else None
+
+
+def merged_references(db, source, target):
+    """Merge at most two banks instead of rebuilding a large destination group."""
+    bank = load_bank(db, target)
+    for face, feature, _ in load_bank(db, source):
+        bank = choose(bank, (face, feature, 0))
+    save_bank(db, target, bank)
+    db.execute('DELETE FROM face_references WHERE person=?', (source,))
+    db.execute('DELETE FROM face_reference_dirty WHERE person IN (?,?)', (source, target))

@@ -178,7 +178,7 @@ class People:
             groups = [dict(row) for row in db.execute('''SELECT p.id,p.name,count(DISTINCT f.image_id) AS photos,min(f.id) AS cover
                 FROM people p JOIN faces f ON f.person=p.id WHERE f.ignored=0 GROUP BY p.id ORDER BY photos DESC,p.id''')]
             groups.sort(key=lambda person: (not bool(person['name'].strip()), person['name'].casefold(), -person['photos'], person['id']))
-            return {'enabled': self.enabled, 'paused': self.paused, 'state': self.state, 'error': self.error, 'processed': processed, 'total': total, 'people': groups, 'undo': people_history.latest(db)}
+            return {'enabled': self.enabled, 'paused': self.paused, 'state': self.state, 'error': self.error, 'processed': processed, 'total': total, 'people': groups, 'undo': people_history.latest(db), 'autoUndo': people_history.latest(db, automatic=True)}
 
     def start(self):
         if self.compatible and self.enabled and not self.paused and not self.library.closed.is_set() and self.worker_lock.acquire(blocking=False):
@@ -263,6 +263,9 @@ class People:
                                             cancelled=cancelled, resource=self.library.inference), epoch
 
     def _references(self, cancelled):
+        with connect(self.library.directory) as db:
+            if not db.execute('SELECT 1 FROM face_reference_dirty LIMIT 1').fetchone():
+                return
         self.state = 'grouping'
         while not cancelled():
             with self.library.inference.turn(cancelled) as active:
@@ -281,6 +284,8 @@ class People:
             # Compute in a read snapshot without the People lock or a write reservation.
             with connect(self.library.directory) as db:
                 db.execute('BEGIN')
+                if db.execute('SELECT 1 FROM face_reference_dirty LIMIT 1').fetchone():
+                    continue
                 epoch = db.execute('SELECT value FROM face_match_revision WHERE id=1').fetchone()[0]
                 row = db.execute("SELECT j.person FROM people_group_jobs j LEFT JOIN people p ON p.id=j.person ORDER BY j.person LIMIT 1").fetchone()
                 if not row:
@@ -299,9 +304,19 @@ class People:
                 if db.execute('SELECT value FROM face_match_revision WHERE id=1').fetchone()[0] != epoch:
                     continue
                 if target:
-                    # Existing confirmations are never silently reclassified.
+                    db.execute('PRAGMA secure_delete=ON')
+                    # Automatic decisions remain reversible without hiding manual Undo.
+                    db.execute('SAVEPOINT grouping')
+                    people_history.begin(db)
                     db.execute("INSERT INTO face_decisions SELECT id,'automatic' FROM faces WHERE person=? AND ignored=0 ON CONFLICT(id) DO UPDATE SET state='automatic'", (source,))
                     self._merge_groups(db, source, target)
+                    face_matching.merged_references(db, source, target)
+                    try:
+                        people_history.finish(db, 'automatic')
+                    except ValueError:
+                        db.execute('ROLLBACK TO grouping')
+                        target = None  # Leave an oversized group for explicit review.
+                    db.execute('RELEASE grouping')
                 db.execute('DELETE FROM people_group_jobs WHERE person=?', (source,))
             if target:
                 self.library.revision += 1
@@ -493,7 +508,7 @@ class People:
                     confirmed = [values.get('face')]
             enabled, paused = self.enabled, self.paused
             if action == 'undo':
-                restored = people_history.undo(db, values.get('id'))
+                restored = people_history.undo(db, values.get('id'), automatic=values.get('automatic') is True)
                 face_matching.hold(db, restored)
             elif action == 'enable':
                 if values.get('consent') is not True:

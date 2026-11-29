@@ -85,3 +85,9 @@ covering angle, expression, glasses, makeup, age, lighting and lookalikes. Numer
 embedding fixtures test policy mechanics; stored assignment consistency checks are
 not independent ground truth. Use the existing recognition scorecard for measured
 accuracy before relaxing automatic thresholds.
+
+Automatic grouping has its own persisted Undo stack, separate from manual
+corrections. Both stacks share an 8 MiB budget, with up to 20 entries each. An
+automatic merge too large to retain safely is left for explicit review. Automatic
+Undo uses the same conflict checks and protects restored groups from immediate
+re-merging.

@@ -40,7 +40,7 @@ Undo never resurrects a removed original photo. It is conservative: a new face i
 an affected group can prevent Undo even if a human could reconcile the change.
 There is no redo or arbitrary historical-edit interface.
 
-The journal retains at most 20 corrections and 8 MiB of serialized payloads per
+The journal retains at most 20 manual corrections, 20 automatic groupings and 8 MiB of serialized payloads per
 library. An individual larger correction is refused without changing the catalog;
 use smaller groups. This bounds retained storage, not the existing recognition
 pipeline's RAM or CPU. Restoring a dismissed detection requires retaining its crop

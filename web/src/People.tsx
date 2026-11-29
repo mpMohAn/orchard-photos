@@ -9,7 +9,7 @@ interface Person { id: string; name: string; photos: number; cover: string }
 interface Face { id: string; image_id: string; box: string; person?: string; name?: string; decision?: string }
 interface Candidate { id: string; photos: number; cover: string; faces: string[]; score: number }
 interface Suggestions { items: Candidate[]; total: number }
-interface State { enabled: boolean; paused: boolean; state: string; error: string; processed: number; total: number; people: Person[]; selectedPerson?: string; undo?: { id: number; action: string } | null }
+interface State { enabled: boolean; paused: boolean; state: string; error: string; processed: number; total: number; people: Person[]; selectedPerson?: string; undo?: { id: number; action: string } | null; autoUndo?: { id: number; action: string } | null }
 
 const personNames = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
@@ -145,6 +145,7 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
       {state?.enabled && <div className="people-progress"><span role="status">{state.processed.toLocaleString()} of {state.total.toLocaleString()} photos checked{state.paused ? ' · Paused' : state.state === 'loading' ? ' · Setting up' : state.state === 'indexing' ? ' · Processing' : state.state === 'grouping' ? ' · Grouping similar faces' : state.state === 'waiting' ? ' · Waiting for processing time' : ''}</span><button className="text-button" disabled={busy} onClick={() => void update({ action: state.paused ? 'resume' : 'pause' })}>{state.paused ? 'Resume' : 'Pause'}</button>{state.state === 'error' && <button className="text-button" disabled={busy} onClick={() => void update({ action: 'resume' })}>Retry</button>}</div>}
     </header>
     {state?.undo && <p><button className="text-button secondary" disabled={busy} onClick={() => void update({ action: 'undo', id: state.undo?.id })}>Undo last correction</button><span className="muted"> Names, matches and corrections are saved on this Mac.</span></p>}
+    {state?.autoUndo && <p><button className="text-button secondary" disabled={busy || state.state === 'grouping'} onClick={() => void update({ action: 'undo', automatic: true, id: state.autoUndo?.id })}>Undo last automatic grouping</button></p>}
     {stateError && <p className="error-copy" role="alert">{stateError} <button className="text-button" onClick={() => void refresh()}>Retry People</button></p>}
     {error || state?.error ? <p className="error-copy" role="alert">{error || state?.error}</p> : null}
     {!state ? !stateError && <p role="status">Loading People…</p> : !state.enabled ? <div className="people-setup"><Users /><h2>Find the people in your photos</h2><p>Group similar faces on this Mac, then add names and correct matches.</p><p className="muted">Setup downloads about 39 MB of face models once. Face processing uses up to two CPU threads and saves progress as it goes.</p><label className="check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /><span>Enable local face processing for this library.</span></label><button className="text-button primary" disabled={!consent || busy} onClick={() => void update({ action: 'enable', consent: true })}>Enable People</button></div>

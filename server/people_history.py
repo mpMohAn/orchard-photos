@@ -87,21 +87,21 @@ def finish(db, action):
     if len(payload.encode()) > LIMIT:
         raise ValueError('This correction is too large to undo safely. Choose a smaller group.')
     db.execute('INSERT INTO people_history(action,payload) VALUES (?,?)', (action, payload))
-    # Limit retained personal data and disk use, including dismissed face artifacts.
-    while True:
-        count, size = db.execute('SELECT count(*),coalesce(sum(length(CAST(payload AS BLOB))),0) FROM people_history').fetchone()
-        if count <= 20 and size <= LIMIT:
-            break
+    # Keep separate manual/automatic stacks under one byte budget.
+    for automatic in (False, True):
+        while db.execute("SELECT count(*) FROM people_history WHERE (action='automatic')=?", (automatic,)).fetchone()[0] > 20:
+            db.execute("DELETE FROM people_history WHERE id=(SELECT min(id) FROM people_history WHERE (action='automatic')=?)", (automatic,))
+    while db.execute('SELECT coalesce(sum(length(CAST(payload AS BLOB))),0) FROM people_history').fetchone()[0] > LIMIT:
         db.execute('DELETE FROM people_history WHERE id=(SELECT min(id) FROM people_history)')
 
 
-def latest(db):
-    row = db.execute('SELECT id,action FROM people_history ORDER BY id DESC LIMIT 1').fetchone()
+def latest(db, automatic=False):
+    row = db.execute("SELECT id,action FROM people_history WHERE (action='automatic')=? ORDER BY id DESC LIMIT 1", (automatic,)).fetchone()
     return {'id': row[0], 'action': row[1]} if row else None
 
 
-def undo(db, expected):
-    row = db.execute('SELECT id,payload FROM people_history ORDER BY id DESC LIMIT 1').fetchone()
+def undo(db, expected, automatic=False):
+    row = db.execute("SELECT id,payload FROM people_history WHERE (action='automatic')=? ORDER BY id DESC LIMIT 1", (automatic,)).fetchone()
     if not row or type(expected) is not int or row[0] != expected:
         raise ValueError('The latest correction changed. Refresh People before undoing.')
     payload = json.loads(row[1])

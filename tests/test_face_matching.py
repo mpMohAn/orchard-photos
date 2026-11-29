@@ -272,3 +272,30 @@ class BackgroundMatchingTests(unittest.TestCase):
             worker.join(2)
         self.assertEqual(len(result), 2)
         self.assertEqual(order, ['face', 'search', 'face'])
+
+    def test_automatic_grouping_has_its_own_persisted_safe_undo(self):
+        self.group('known', [0], 'Person', confirmed=True)
+        self.group('split', [2], image_offset=2)
+        self.people.update({'action': 'name', 'person': 'known', 'name': 'Renamed person'})
+        manual = self.people.status()['undo']
+        self.people._regroup(lambda: False)
+        self.people = People(self.library)
+        state = self.people.status()
+        self.assertEqual(state['undo'], manual)
+        self.assertIsNotNone(state['autoUndo'])
+        self.people.update({'action': 'undo', 'automatic': True, 'id': state['autoUndo']['id']})
+        self.people._regroup(lambda: False)
+        self.assertEqual(len(self.people.members('split')), 1)
+        self.assertEqual(len(self.people.members('known')), 1)
+        self.assertIsNone(self.people.status()['autoUndo'])
+        self.assertEqual(self.people.status()['undo'], manual)
+
+    def test_automatic_merge_too_large_for_safe_undo_is_left_for_review(self):
+        from server import people_history
+        self.group('known', [0], 'Person', confirmed=True)
+        self.group('split', [2], image_offset=2)
+        with patch.object(people_history, 'LIMIT', 1):
+            self.people._regroup(lambda: False)
+        self.assertEqual(len(self.people.members('known')), 1)
+        self.assertEqual(len(self.people.members('split')), 1)
+        self.assertIsNone(self.people.status()['autoUndo'])

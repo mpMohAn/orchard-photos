@@ -141,6 +141,8 @@ with sqlite3.connect(Path(sys.argv[1]) / 'library.sqlite') as db:
     face = db.execute('SELECT id FROM faces WHERE person=? LIMIT 1', (sys.argv[2],)).fetchone()[0]
     db.execute('UPDATE faces SET person=? WHERE id=?', ('e' * 16, face))
     db.execute('INSERT INTO faces VALUES (?,?,?,?,?,?,0)', ('9' * 24, sys.argv[3], 'f' * 16, '[0,0,1,1]', vector, b'crop'))
+    # This scenario tests explicit review decisions, rather than automatic grouping.
+    db.execute("INSERT INTO face_decisions SELECT id,'confirmed' FROM faces WHERE 1 ON CONFLICT(id) DO UPDATE SET state='confirmed'")
 `, directory, amy.id, pictures[5].id]);
   await view.getByRole('button', { name: 'Check again', exact: true }).click();
   await expect(page.locator('.possible-match')).toHaveCount(2);
