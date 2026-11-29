@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "enrolled": [
+    "person-a"
+  ],
+  "images": [
+    {
+      "id": "enrollment-1",
+      "split": "enrollment",
+      "faces": [
+        {
+          "box": [
+            0.1,
+            0.1,
+            0.4,
+            0.5
+          ],
+          "identity": "person-a"
+        }
+      ]
+    },
+    {
+      "id": "held-out-1",
+      "split": "evaluation",
+      "faces": [
+        {
+          "box": [
+            0.1,
+            0.1,
+            0.4,
+            0.5
+          ],
+          "identity": "person-a",
+          "size": "small"
+        }
+      ]
+    },
+    {
+      "id": "held-out-2",
+      "split": "evaluation",
+      "faces": [
+        {
+          "box": [
+            0.1,
+            0.1,
+            0.4,
+            0.5
+          ],
+          "identity": "person-a",
+          "size": "large"
+        }
+      ]
+    },
+    {
+      "id": "no-face",
+      "split": "evaluation",
+      "faces": []
+    }
+  ]
+}

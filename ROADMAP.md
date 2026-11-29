@@ -257,3 +257,16 @@ Installed source `5341ad7` was verified in place: all 2,887 saved data files and
 The [architecture proposal](docs/architecture.md) and [detailed design](reports/Orchard%20background%20recognition%20architecture.md) refine Phase 2 performance and Phase 3 interactions while preserving all six original product phases. They specify automatic processing after one-time setup, app-global CPU/RAM/I/O admission, bounded job/decode/vector/page work, durable stage publication, SQL collection pagination and preservation of user identity decisions. Existing threads are the first implementation adapter; one owned recognition process and memory-mapped vector segments are benchmark-gated options. The proposal retains SQLite, current models, Intel ONNX compatibility, intact originals and Quit stopping app-owned work. It is not an implemented runtime change.
 
 Final CI run [45983377835](https://github.com/mpMohAn/orchard-photos/actions/runs/45983377835) passed all seven checks for source `4083072`, including the reviewed Linux visual comparisons. Representative performance/recognition accuracy, native permissions and fresh-Mac release acceptance remain separate. This architecture review changed documentation only; no installation or personal data was changed.
+
+## Architecture milestone 1 — 2026-11-29
+
+Implemented development-only recognition validation: an explicit-catalog read-only
+assignment/gallery/saved-name checker across all pages, plus a stage-separated
+face scorecard with an optional offline runner using current models and grouping
+code in a disposable catalog. Generated operation replay and injected stale,
+missing, foreign and broken-page cases validate the diagnostics. The commands and
+limits are in [recognition validation](docs/recognition-validation.md).
+
+This establishes measurement infrastructure; it does not establish representative
+recognition accuracy, implement the proposed decision journal/resource coordinator,
+or change production matching, storage, requirements or the installed app.

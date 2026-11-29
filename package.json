@@ -14,7 +14,9 @@
     "build:storybook": "storybook build --output-dir build/storybook",
     "test:components": "playwright test -c tests/components",
     "test:workflows": "playwright test -c tests/workflows",
-    "doctor": ".venv/bin/python scripts/dev-doctor"
+    "doctor": ".venv/bin/python scripts/dev-doctor",
+    "check:people": ".venv/bin/python scripts/people-audit",
+    "score:recognition": ".venv/bin/python scripts/recognition-scorecard"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",

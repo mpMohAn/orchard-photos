@@ -177,3 +177,11 @@ Development-only packages are locked in `package-lock.json`. Run `npm ci` after 
 The prioritized work plan and its acceptance criteria are in ROADMAP.md under “Approved development workflow — 2026-11-27”.
 
 Local validation for this setup: Storybook production build, two isolated component checks (including axe), two focused collection workflows, four doctor checks, and the app build/type/lint checks. Four moderate development-tool dependency advisories remain in Storybook's transitive glob/minimatch chain; compatible audit fixes removed the high-severity advisories. No forced downgrade or major override was applied. Recheck with `npm audit` when updating tooling.
+
+## Recognition quality and identity consistency
+
+The [recognition validation tools](recognition-validation.md) provide a read-only
+all-page catalog/API checker and a stage-separated recognition scorecard. Start
+with generated observations; running real recognition requires an explicitly
+supplied labeled fixture and existing verified models. These tools do not modify
+the installed app, automatically inspect a personal library or download models.
