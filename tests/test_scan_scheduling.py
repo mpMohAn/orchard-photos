@@ -23,7 +23,8 @@ class ScanSchedulingTests(unittest.TestCase):
     def photo(self, name, modified):
         path = self.photos / name
         Image.new('RGB', (32, 24), 'blue').save(path)
-        os.utime(path, ns=(modified, modified))
+        # Whole seconds keep ordering distinct on filesystems with coarser timestamps.
+        os.utime(path, ns=(modified * 1_000_000_000, modified * 1_000_000_000))
 
     def test_newest_files_are_dispatched_first(self):
         for index, name in enumerate(('old.png', 'middle.png', 'new.png')):
