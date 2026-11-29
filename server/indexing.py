@@ -53,29 +53,43 @@ class IndexingControls:
 
 
 class InferenceQueue:
-    """FIFO compute turns shared by visual and People indexing."""
+    """Shared compute admission: foreground first, with bounded background fairness."""
     def __init__(self):
         self.condition = threading.Condition()
         self.waiters = []
         self.busy = False
+        self.foreground_streak = 0
+        self.owner = None
+
+    def _next(self):
+        foreground = [ticket for priority, ticket in self.waiters if priority]
+        background = [ticket for priority, ticket in self.waiters if not priority]
+        return (foreground if foreground and (self.foreground_streak < 4 or not background) else background or foreground)[0]
 
     @contextmanager
-    def turn(self, cancelled):
+    def turn(self, cancelled, foreground=False):
         ticket = object()
         admitted = False
         with self.condition:
-            self.waiters.append(ticket)
-            while not cancelled() and (self.busy or self.waiters[0] is not ticket):
-                self.condition.wait(.05)
-            if not cancelled():
-                self.busy = True
-                admitted = True
-            self.waiters.remove(ticket)
-            self.condition.notify_all()
+            nested = self.owner == threading.get_ident()
+            if nested:
+                admitted = not cancelled()
+            else:
+                self.waiters.append((foreground, ticket))
+                while not cancelled() and (self.busy or self._next() is not ticket):
+                    self.condition.wait(.05)
+                if not cancelled():
+                    self.busy = True
+                    self.owner = threading.get_ident()
+                    admitted = True
+                    self.foreground_streak = self.foreground_streak + 1 if foreground else 0
+                self.waiters.remove((foreground, ticket))
+                self.condition.notify_all()
         try:
             yield admitted
         finally:
-            if admitted:
+            if admitted and not nested:
                 with self.condition:
                     self.busy = False
+                    self.owner = None
                     self.condition.notify_all()

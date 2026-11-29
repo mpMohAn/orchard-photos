@@ -11,6 +11,7 @@ import sys
 import threading
 
 from server.cache import connect, thumbnail_path
+from server.indexing import InferenceQueue
 
 # The embedding space. Vectors are stored under this key, so vectors from another model are never mixed with its own.
 MODEL = "google/siglip2-base-patch16-256"
@@ -64,6 +65,8 @@ class Encoder:
 
     def __init__(self, cache: Path):
         self.cache = Path(cache)
+        self.inference = InferenceQueue()
+        self.download_lock = threading.RLock()
         self.controls = None
         self.cpu_threads = 0
         self.lock = threading.RLock()
@@ -156,7 +159,25 @@ class Encoder:
 
     def load(self):
         """Download the weights if they are missing, then load them. Raises RuntimeError with a message to show."""
-        with self.lock:
+        if self._vision is None:
+            # Network setup does not occupy a compute turn needed by People.
+            with self.download_lock:
+                if self._vision is None and not self.downloaded():
+                    self.cache.mkdir(parents=True, exist_ok=True)
+                    os.environ["HF_HOME"] = str(self.cache)
+                    os.environ["HF_HUB_CACHE"] = str(self.cache)
+                    os.environ["HF_XET_CACHE"] = str(self.cache / "xet")
+                    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+                    os.environ["HF_HUB_DISABLE_XET"] = "1"
+                    self.failure = None
+                    try:
+                        self._fetch()
+                    except RuntimeError as error:
+                        self.failure = str(error)
+                        raise
+                    finally:
+                        self.activity = None
+        with self.inference.turn(lambda: False), self.lock:
             if self._vision is not None:
                 return
             self.failure = None
@@ -224,7 +245,7 @@ class Encoder:
     def features(self, *, images=None, text=None):
         import numpy
 
-        with self.lock:
+        with self.inference.turn(lambda: False), self.lock:
             self.load()
             if images is not None:
                 features = _run(self._vision, numpy.stack([_pixels(image) for image in images]))

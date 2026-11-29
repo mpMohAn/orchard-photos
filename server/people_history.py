@@ -135,3 +135,4 @@ def undo(db, expected):
         else:
             db.execute(f'INSERT OR REPLACE INTO {actual}({",".join(columns)}) VALUES ({",".join("?" for _ in columns)})', before)
     db.execute('DELETE FROM people_history WHERE id=?', (row[0],))
+    return list(payload['memberships'])

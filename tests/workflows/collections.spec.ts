@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test';
+import { checkAutomaticPeople } from '../ui/people-automatic';
 import { checkPeopleBatch } from '../ui/people-batch';
 import { checkDocuments } from '../ui/documents';
 
@@ -14,4 +15,8 @@ test('People: partial additions, select all, search and persistence', async ({ p
 });
 test('Documents: setup, browsing, preview and retry', async ({ page }) => {
   await checkDocuments(page);
+});
+
+test('People: automatic grouping leaves only uncertain matches for review', async ({ page }) => {
+  await checkAutomaticPeople(page);
 });

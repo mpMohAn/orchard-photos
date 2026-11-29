@@ -12,7 +12,7 @@ import urllib.request
 import numpy as np
 from PIL import Image
 
-from server import people_history
+from server import face_matching, people_history
 from server.cache import connect
 from server.scanner import refuse_oversized, scaled
 
@@ -73,13 +73,16 @@ class FaceEncoder:
             self.detector, self.recognizer = [ort.InferenceSession(str(path), options, providers=['CPUExecutionProvider']) for path in paths]
         return True
 
-    def encode(self, original):
+    def encode(self, original, cancelled=lambda: False, resource=None):
         refuse_oversized(original)
         image = scaled(original, 640).convert('RGB')
         width, height = image.size
         canvas = np.zeros((640, 640, 3), np.float32)
         canvas[:height, :width] = np.asarray(image)[:, :, ::-1]
-        outputs = self.detector.run(None, {self.detector.get_inputs()[0].name: canvas.transpose(2, 0, 1)[None]})
+        with resource.turn(cancelled) if resource else nullcontext(not cancelled()) as active:
+            if not active:
+                raise face_matching.Cancelled
+            outputs = self.detector.run(None, {self.detector.get_inputs()[0].name: canvas.transpose(2, 0, 1)[None]})
         data = dict(zip([value.name for value in self.detector.get_outputs()], outputs))
         candidates = []
         for stride in (8, 16, 32):
@@ -105,6 +108,8 @@ class FaceEncoder:
         result = []
         target = np.array([[38.2946, 51.6963], [73.5318, 51.5014], [56.0252, 71.7366], [41.5493, 92.3655], [70.7299, 92.2041]])
         for _, rect, source in kept:
+            if cancelled():
+                raise face_matching.Cancelled
             # Inverse similarity transform maps aligned output pixels to source pixels.
             src = source - source.mean(0)
             dst = target - target.mean(0)
@@ -119,7 +124,10 @@ class FaceEncoder:
             affine = np.column_stack((inverse, offset)).reshape(-1)
             aligned = image.transform((112, 112), Image.Transform.AFFINE, affine, Image.Resampling.BILINEAR)
             pixels = np.asarray(aligned, dtype=np.float32).transpose(2, 0, 1)[None]
-            vector = self.recognizer.run(None, {self.recognizer.get_inputs()[0].name: pixels})[0].reshape(-1).astype('<f4')
+            with resource.turn(cancelled) if resource else nullcontext(not cancelled()) as active:
+                if not active:
+                    raise face_matching.Cancelled
+                vector = self.recognizer.run(None, {self.recognizer.get_inputs()[0].name: pixels})[0].reshape(-1).astype('<f4')
             norm = np.linalg.norm(vector)
             if not np.isfinite(norm) or norm == 0:
                 continue
@@ -152,6 +160,7 @@ class People:
             db.execute('CREATE TABLE IF NOT EXISTS faces_processed (image_id TEXT PRIMARY KEY)')
             db.execute('CREATE TABLE IF NOT EXISTS people_separations (first TEXT, second TEXT, PRIMARY KEY(first,second))')
             people_history.setup(db)
+            face_matching.setup(db)
             settings = db.execute('SELECT enabled,paused,version FROM people_settings').fetchone()
         self.enabled, self.paused = map(bool, settings[:2])
         self.compatible = settings[2] == MODEL_VERSION
@@ -185,6 +194,7 @@ class People:
             with connect(self.library.directory) as db:
                 pending = db.execute('SELECT 1 FROM images WHERE id NOT IN (SELECT image_id FROM faces_processed) LIMIT 1').fetchone()
             if not pending:
+                self._regroup(cancelled)
                 self.state, self.error = 'ready', ''
                 interrupted = False
                 return
@@ -201,6 +211,7 @@ class People:
                     row = db.execute('SELECT id FROM images WHERE id NOT IN (SELECT image_id FROM faces_processed) ORDER BY id LIMIT 1').fetchone()
                 if not row:
                     break
+                self._references(cancelled)
                 image_id = row[0]
                 path = self.library.original(image_id)
                 if path is None:
@@ -212,22 +223,26 @@ class People:
                     with Image.open(stream) as image:
                         image.draft('RGB', (1280, 1280))
                         self.state = 'waiting'
-                        with self.library.inference.turn(cancelled) as active:
-                            if not active:
-                                break
-                            self.state = 'indexing'
-                            found = encoder.encode(image)
+                        self.state = 'indexing'
+                        found = encoder.encode(image, cancelled=cancelled, resource=self.library.inference)
+                choices, epoch = self._photo_matches(found, cancelled)
                 with self.lock, connect(self.library.directory) as db:
+                    db.execute('BEGIN IMMEDIATE')
                     if cancelled():
                         break
-                    for vector, box, crop in found:
-                        self._store(db, image_id, vector, box, crop)
+                    if db.execute('SELECT value FROM face_match_revision WHERE id=1').fetchone()[0] != epoch:
+                        choices = [None] * len(found)
+                    for (vector, box, crop), choice in zip(found, choices):
+                        self._store(db, image_id, vector, box, crop, prepared=True, choice=choice)
                     db.execute('INSERT OR IGNORE INTO faces_processed VALUES (?)', (image_id,))
                 if found:
                     self.library.revision += 1
             if not cancelled():
+                self._regroup(cancelled)
                 self.state = 'ready'
                 interrupted = False
+        except face_matching.Cancelled:
+            pass
         except Exception:
             self.state, self.error = 'error', 'People indexing stopped. Check that the folder is available and resume. Model setup needs an internet connection once.'
         finally:
@@ -238,23 +253,84 @@ class People:
             if interrupted and self.state != 'error' and self.enabled and not self.paused and not self.library.closed.is_set():
                 self.start()
 
+    def _photo_matches(self, found, cancelled):
+        with connect(self.library.directory) as db:
+            db.execute('BEGIN')
+            epoch = db.execute('SELECT value FROM face_match_revision WHERE id=1').fetchone()[0]
+            if not found or db.execute('SELECT 1 FROM face_reference_dirty LIMIT 1').fetchone():
+                return [None] * len(found), epoch
+            return face_matching.candidates(db, np.stack([item[0] for item in found]),
+                                            cancelled=cancelled, resource=self.library.inference), epoch
+
+    def _references(self, cancelled):
+        self.state = 'grouping'
+        while not cancelled():
+            with self.library.inference.turn(cancelled) as active:
+                if not active:
+                    raise face_matching.Cancelled
+                with self.lock, connect(self.library.directory) as db:
+                    if not face_matching.refresh(db, cancelled):
+                        return
+            self.library.closed.wait(.01)
+        raise face_matching.Cancelled
+
+    def _regroup(self, cancelled):
+        while not cancelled():
+            self._references(cancelled)
+            self.state = 'grouping'
+            # Compute in a read snapshot without the People lock or a write reservation.
+            with connect(self.library.directory) as db:
+                db.execute('BEGIN')
+                epoch = db.execute('SELECT value FROM face_match_revision WHERE id=1').fetchone()[0]
+                row = db.execute("SELECT j.person FROM people_group_jobs j LEFT JOIN people p ON p.id=j.person ORDER BY j.person LIMIT 1").fetchone()
+                if not row:
+                    return
+                source = row[0]
+                named = db.execute('SELECT name FROM people WHERE id=?', (source,)).fetchone()
+                target = face_matching.destination(db, source, cancelled, self.library.inference) if named and not named[0].strip() else None
+                if target:
+                    deferred = db.execute('SELECT evidence FROM people_deferred WHERE target=? AND source=?', (target, source)).fetchone()
+                    if deferred and deferred[0] == people_history.evidence(db, target, source, MODEL_VERSION):
+                        target = None
+            with self.lock, connect(self.library.directory) as db:
+                db.execute('BEGIN IMMEDIATE')
+                if cancelled():
+                    return
+                if db.execute('SELECT value FROM face_match_revision WHERE id=1').fetchone()[0] != epoch:
+                    continue
+                if target:
+                    # Existing confirmations are never silently reclassified.
+                    db.execute("INSERT INTO face_decisions SELECT id,'automatic' FROM faces WHERE person=? AND ignored=0 ON CONFLICT(id) DO UPDATE SET state='automatic'", (source,))
+                    self._merge_groups(db, source, target)
+                db.execute('DELETE FROM people_group_jobs WHERE person=?', (source,))
+            if target:
+                self.library.revision += 1
+            self.library.closed.wait(.02)
+
     @staticmethod
-    def _store(db, image_id, vector, box, crop):
-        scores = {}
-        for person, stored in db.execute('''SELECT f.person,f.vector FROM faces f JOIN images i ON i.id=f.image_id
-                WHERE f.ignored=0 AND f.vector IS NOT NULL AND f.person NOT IN
-                (SELECT person FROM faces WHERE image_id=? AND ignored=0) ORDER BY f.id''', (image_id,)):
-            if len(stored) % 4:
-                continue
-            reference = np.frombuffer(stored, dtype='<f4')
-            if reference.shape == vector.shape and np.isfinite(reference).all():
-                scores[person] = max(scores.get(person, -1), float(reference @ vector))
-        matches = sorted(((score, person) for person, score in scores.items()), reverse=True)
-        person = matches[0][1] if matches and matches[0][0] >= MATCH and (len(matches) == 1 or matches[0][0] - matches[1][0] >= .06) else secrets.token_hex(8)
+    def _store(db, image_id, vector, box, crop, prepared=False, choice=False):
+        # Offline callers can prepare synchronously. The worker commits/yields per page.
+        if not prepared:
+            while face_matching.refresh(db):
+                pass
+        feature = face_matching.vector(vector.astype('<f4').tobytes())
+        person = choice if isinstance(choice, str) else None
+        if choice is False and feature is not None and not db.execute('SELECT 1 FROM face_reference_dirty LIMIT 1').fetchone():
+            candidate = face_matching.candidates(db, feature[None, :])[0]
+            occupied = db.execute('SELECT 1 FROM faces WHERE image_id=? AND person=? AND ignored=0', (image_id, candidate)).fetchone()
+            if candidate and not occupied:
+                person = candidate
+        if person and db.execute('SELECT 1 FROM faces WHERE image_id=? AND person=? AND ignored=0', (image_id, person)).fetchone():
+            person = None
+        person = person or secrets.token_hex(8)
         db.execute('INSERT OR IGNORE INTO people(id) VALUES (?)', (person,))
         face = secrets.token_hex(12)
         db.execute('INSERT INTO faces VALUES (?,?,?,?,?,?,0)', (face, image_id, person, json.dumps(box), vector.astype('<f4').tobytes(), crop))
         db.execute('INSERT INTO face_decisions VALUES (?,?)', (face, 'automatic'))
+        if feature is not None:
+            face_matching.remember(db, face, person, feature)
+        if db.execute("SELECT 1 FROM people WHERE id=? AND trim(name)<>''", (person,)).fetchone():
+            face_matching.schedule(db)
 
     def members(self, person):
         with self.lock, connect(self.library.directory, rows=True) as db:
@@ -274,52 +350,72 @@ class People:
         return scores
 
     def suggestions(self, person):
-        """Propose complete unnamed groups without changing any saved assignment."""
-        with self.lock, connect(self.library.directory) as db:
+        """Review uses all exemplars, streamed without holding the mutation lock."""
+        def features(db, identity):
+            return db.execute('''SELECT f.id,f.vector FROM faces f JOIN images i ON i.id=f.image_id
+                WHERE f.person=? AND f.ignored=0 ORDER BY f.id''', (identity,))
+
+        def valid(db, identity):
+            found = False
+            for _, stored in features(db, identity):
+                if face_matching.vector(stored) is None:
+                    return False
+                found = True
+            return found
+
+        def compare(db, queries, identity):
+            best = np.full(len(queries), -1.)
+            cursor = features(db, identity)
+            while rows := cursor.fetchmany(256):
+                references = np.stack([face_matching.vector(row[1]) for row in rows])
+                with self.library.inference.turn(self.library.closed.is_set, foreground=True) as active:
+                    if not active:
+                        raise ValueError('This library was closed. Open People in the current library.')
+                    best = np.maximum(best, (queries @ references.T).max(axis=1))
+            return best
+
+        with connect(self.library.directory) as db:
+            db.execute('BEGIN')
             target = db.execute('SELECT name FROM people WHERE id=?', (person,)).fetchone()
             if not target or not target[0].strip():
                 raise ValueError('Choose a named person.')
-            groups = {}
-            for face, identity, name, photo, stored in db.execute('''SELECT f.id,f.person,p.name,f.image_id,f.vector
-                    FROM faces f JOIN people p ON p.id=f.person JOIN images i ON i.id=f.image_id
-                    WHERE f.ignored=0 ORDER BY f.id'''):
-                group = groups.setdefault(identity, {'id': identity, 'name': name, 'photos': set(), 'faces': [], 'vectors': [], 'valid': True})
-                group['photos'].add(photo)
-                group['faces'].append(face)
-                vector = np.frombuffer(stored, dtype='<f4') if stored and len(stored) % 4 == 0 else np.array([])
-                if vector.shape != (128,) or not np.isfinite(vector).all() or np.linalg.norm(vector) < .001:
-                    group['valid'] = False
-                else:
-                    group['vectors'].append(vector / np.linalg.norm(vector))
-            named = {key: np.stack(group['vectors']) for key, group in groups.items()
-                     if group['name'].strip() and group['valid'] and group['vectors']}
+            named = [identity for identity, in db.execute("SELECT id FROM people WHERE trim(name)<>'' ORDER BY id") if valid(db, identity)]
             if person not in named:
                 return {'items': [], 'total': 0}
-            blocked = {tuple(row) for row in db.execute('SELECT first,second FROM people_separations')}
-            deferred = dict(db.execute('SELECT source,evidence FROM people_deferred WHERE target=?', (person,)))
-            items = []
-            for source, group in groups.items():
-                if group['name'].strip() or not group['valid'] or not group['vectors']:
+            items, total = [], 0
+            for source, in db.execute("SELECT id FROM people WHERE trim(name)='' ORDER BY id"):
+                if not face_matching.allowed(db, source, person):
                     continue
-                if tuple(sorted((source, person))) in blocked or group['photos'] & groups[person]['photos']:
+                deferred = db.execute('SELECT evidence FROM people_deferred WHERE target=? AND source=?', (person, source)).fetchone()
+                if deferred and deferred[0] == people_history.evidence(db, person, source, MODEL_VERSION):
                     continue
-                if source in deferred and deferred[source] == people_history.evidence(db, person, source, MODEL_VERSION):
-                    continue
-                features = np.stack(group['vectors'])
-                confidence = self._similarities(features, named[person])
-                if float(confidence.min()) < MATCH:
-                    continue
-                rivals = np.full(len(confidence), -1.)
-                for identity, references in named.items():
-                    if identity != person:
-                        rivals = np.maximum(rivals, self._similarities(features, references))
-                if float((confidence - rivals).min()) < .06:
-                    continue
-                preview = sorted(range(len(confidence)), key=lambda index: (confidence[index], group['faces'][index]))[:3]
-                items.append({'id': source, 'photos': len(group['photos']), 'cover': group['faces'][preview[0]],
-                              'faces': [group['faces'][index] for index in preview], 'score': float(confidence.min())})
-            items.sort(key=lambda item: (-item['score'], item['id']))
-            return {'items': items[:24], 'total': len(items)}
+                cursor = features(db, source)
+                confidence, preview, acceptable = 1., [], False
+                while rows := cursor.fetchmany(128):
+                    vectors = [face_matching.vector(row[1]) for row in rows]
+                    if any(vector is None for vector in vectors):
+                        acceptable = False
+                        break
+                    queries = np.stack(vectors)
+                    scores = compare(db, queries, person)
+                    rivals = np.full(len(queries), -1.)
+                    for identity in named:
+                        if identity != person:
+                            rivals = np.maximum(rivals, compare(db, queries, identity))
+                    if float(scores.min()) < MATCH or float((scores - rivals).min()) < .06:
+                        acceptable = False
+                        break
+                    acceptable = True
+                    confidence = min(confidence, float(scores.min()))
+                    preview = sorted([*preview, *((float(score), row[0]) for row, score in zip(rows, scores))])[:3]
+                if acceptable:
+                    total += 1
+                    photos = db.execute('''SELECT count(DISTINCT f.image_id) FROM faces f JOIN images i ON i.id=f.image_id
+                        WHERE f.person=? AND f.ignored=0''', (source,)).fetchone()[0]
+                    items.append({'id': source, 'photos': photos, 'cover': preview[0][1],
+                                  'faces': [face for _, face in preview], 'score': confidence})
+                    items = sorted(items, key=lambda item: (-item['score'], item['id']))[:24]
+            return {'items': items, 'total': total}
 
     def crop(self, face):
         with self.lock, connect(self.library.directory) as db:
@@ -397,7 +493,8 @@ class People:
                     confirmed = [values.get('face')]
             enabled, paused = self.enabled, self.paused
             if action == 'undo':
-                people_history.undo(db, values.get('id'))
+                restored = people_history.undo(db, values.get('id'))
+                face_matching.hold(db, restored)
             elif action == 'enable':
                 if values.get('consent') is not True:
                     raise ValueError('Confirm local face processing before enabling People.')
@@ -414,7 +511,7 @@ class People:
                 db.execute('PRAGMA secure_delete=ON')
                 enabled, paused = False, False
                 db.execute('UPDATE people_settings SET version=? WHERE id=1', (MODEL_VERSION,))
-                for table in ('faces', 'people', 'faces_processed', 'people_separations', 'face_decisions', 'people_deferred', 'people_history'):
+                for table in ('faces', 'people', 'faces_processed', 'people_separations', 'face_decisions', 'people_deferred', 'people_history', 'face_references', 'face_reference_dirty', 'people_group_jobs', 'people_auto_hold'):
                     db.execute(f'DELETE FROM {table}')
             elif action == 'name':
                 selected_person = self._name_group(db, values.get('person'), values.get('name'))
@@ -492,6 +589,7 @@ class People:
                 db.execute('INSERT INTO face_decisions VALUES (?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state', (face, 'confirmed'))
             if manual:
                 people_history.finish(db, action)
+                face_matching.schedule(db)
             db.execute('UPDATE people_settings SET enabled=?,paused=? WHERE id=1', (enabled, paused))
             db.commit()
             self.enabled, self.paused = enabled, paused
@@ -500,7 +598,7 @@ class People:
                 self.compatible = True
                 self.generation += 1
         self.library.revision += 1
-        if action in {'enable', 'resume'}:
+        if action in {'enable', 'resume'} or (self.enabled and not self.paused and (manual or action == 'undo')):
             self.start()
         result = self.status()
         if selected_person:

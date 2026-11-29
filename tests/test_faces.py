@@ -134,7 +134,7 @@ class PeopleTests(unittest.TestCase):
             def load(self, cancelled, resource=None):
                 return True
 
-            def encode(self, image):
+            def encode(self, image, **kwargs):
                 entered.set()
                 release.wait(3)
                 return [(vector, [0, 0, 1, 1], b'crop')]

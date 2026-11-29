@@ -21,8 +21,8 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
   const [name, setName] = useState('');
   const [picker, setPicker] = useState<string | null>(null);
   const [expandedPerson, setExpandedPerson] = useState('');
-  const [suggestions, setSuggestions] = useState<Suggestions | null>(null);
-  const [matches, setMatches] = useState<Set<string>>(new Set());
+  const [savedSuggestions, setSuggestions] = useState<Suggestions | null>(null);
+  const [chosenMatches, setMatches] = useState<Set<string>>(new Set());
   const [suggestionRevision, setSuggestionRevision] = useState(0);
   const [feedback, setFeedback] = useState('');
   const [reviewedBatch, setReviewedBatch] = useState(false);
@@ -44,6 +44,10 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
     if (leftNamed) return personNames.compare(left.name, right.name) || left.id.localeCompare(right.id);
     return right.photos - left.photos || left.id.localeCompare(right.id);
   }), [state?.people]);
+  const remainingSuggestions = savedSuggestions?.items.filter(item => people.some(group => group.id === item.id && !group.name.trim())) ?? [];
+  const suggestions = savedSuggestions && { ...savedSuggestions, items: remainingSuggestions,
+    total: Math.max(0, savedSuggestions.total - (savedSuggestions.items.length - remainingSuggestions.length)) };
+  const matches = new Set([...chosenMatches].filter(id => remainingSuggestions.some(item => item.id === id)));
   const selected = people.find(item => item.id === person);
   const collection = useCollection({ person }, `${revision}:${selected?.photos}:${selected?.name}`, memberRevision, !!person);
   const faceScope = useRef('');
@@ -138,7 +142,7 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
   };
   return <section className="people-page" aria-label="People">
     <header className="people-heading"><div>{person && <button className="text-button" onClick={() => setPerson('')}><ArrowLeft />People</button>}<h1>{selected ? selected.name || 'Unnamed person' : 'People'}</h1></div>
-      {state?.enabled && <div className="people-progress"><span role="status">{state.processed.toLocaleString()} of {state.total.toLocaleString()} photos checked{state.paused ? ' · Paused' : state.state === 'loading' ? ' · Setting up' : state.state === 'indexing' ? ' · Processing' : state.state === 'waiting' ? ' · Waiting for processing time' : ''}</span><button className="text-button" disabled={busy} onClick={() => void update({ action: state.paused ? 'resume' : 'pause' })}>{state.paused ? 'Resume' : 'Pause'}</button>{state.state === 'error' && <button className="text-button" disabled={busy} onClick={() => void update({ action: 'resume' })}>Retry</button>}</div>}
+      {state?.enabled && <div className="people-progress"><span role="status">{state.processed.toLocaleString()} of {state.total.toLocaleString()} photos checked{state.paused ? ' · Paused' : state.state === 'loading' ? ' · Setting up' : state.state === 'indexing' ? ' · Processing' : state.state === 'grouping' ? ' · Grouping similar faces' : state.state === 'waiting' ? ' · Waiting for processing time' : ''}</span><button className="text-button" disabled={busy} onClick={() => void update({ action: state.paused ? 'resume' : 'pause' })}>{state.paused ? 'Resume' : 'Pause'}</button>{state.state === 'error' && <button className="text-button" disabled={busy} onClick={() => void update({ action: 'resume' })}>Retry</button>}</div>}
     </header>
     {state?.undo && <p><button className="text-button secondary" disabled={busy} onClick={() => void update({ action: 'undo', id: state.undo?.id })}>Undo last correction</button><span className="muted"> Names, matches and corrections are saved on this Mac.</span></p>}
     {stateError && <p className="error-copy" role="alert">{stateError} <button className="text-button" onClick={() => void refresh()}>Retry People</button></p>}
@@ -150,7 +154,7 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
       </div>
       <p className="muted" role="status">{selected.photos.toLocaleString()} {selected.photos === 1 ? 'photo' : 'photos'}</p>
       {feedback && <p role="status">{feedback}</p>}
-      {selected.name && <section className="possible-matches" aria-label="Possible matches">
+      {selected.name && state.state !== 'grouping' && <section className="possible-matches" aria-label="Possible matches">
         <div className="people-heading"><h2>Possible matches</h2><button className="text-button" disabled={busy} onClick={() => { setFeedback(''); setSuggestionRevision(value => value + 1); }}>Check again</button></div>
         {suggestionsError ? <p className="error-copy" role="alert">{suggestionsError} <button className="text-button" disabled={busy} onClick={() => setSuggestionRevision(value => value + 1)}>Retry matches</button></p> : !suggestions ? <p role="status">Checking saved faces…</p> : !suggestions.items.length ? <><p className="muted">{reviewedBatch ? 'This batch has been reviewed.' : 'No additional groups to suggest right now.'}</p>{reviewedBatch && <button className="text-button secondary" disabled={busy} onClick={() => setSuggestionRevision(value => value + 1)}>Show more possible matches</button>}</> : <>
           <p>Review these groups before adding them to {selected.name}. Choose Different person to dismiss a group.</p>

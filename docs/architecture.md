@@ -15,3 +15,8 @@ People decision layer are implemented separately from the remaining proposal.
 [Saved People corrections](people-decisions.md) documents additive provenance,
 deferral and bounded, conflict-aware Undo. The resource coordinator, stage scheduler,
 model-upgrade reconciliation and storage alternatives above remain proposed.
+
+The next [background People implementation](background-people.md) adds bounded
+reference-bank matching, conservative automatic regrouping and shared compute
+admission. It does not complete the proposed memory/I/O governor, ANN alternatives
+or representative accuracy acceptance.

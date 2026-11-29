@@ -35,6 +35,7 @@ def classify(matrix, prompts):
 
 def text_features(encoder, model_key, dimensions):
     """Persist only fixed public prompt vectors; never cache personal image data here."""
+    from contextlib import nullcontext
     import hashlib
     import json
     import os
@@ -64,7 +65,8 @@ def text_features(encoder, model_key, dimensions):
     values = read()
     if values is not None:
         return values
-    with encoder.lock:
+    resource = getattr(encoder, 'inference', None)
+    with resource.turn(lambda: False, foreground=True) if resource else nullcontext(True), encoder.lock:
         values = read()
         if values is not None:
             return values

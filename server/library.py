@@ -67,7 +67,7 @@ class Library:
             self.groups.clear()
             self.semantic.discard_other_models()
         self.closed = threading.Event()
-        self.inference = InferenceQueue()
+        self.inference = getattr(encoder, 'inference', None) or InferenceQueue()
         self.people = People(self)
         self.scan_lock = threading.Lock()
         self.semantic_lock = threading.Lock()
@@ -285,7 +285,7 @@ class Library:
             if order != 'newest':
                 raise ValueError('Visual search results use relevance order.')
             self.require_search()
-            ranking = dict(self.semantic.search(text=query, image_id=reference, image_bytes=image_bytes))
+            ranking = dict(self._search(text=query, image_id=reference, image_bytes=image_bytes))
             # The reference and its near-duplicates come first.
             with connect(self.directory, rows=True) as db:
                 own = db.execute('SELECT coalesce((SELECT group_id FROM image_groups WHERE image_id=?), ?)', (reference, reference)).fetchone()[0]
@@ -301,6 +301,12 @@ class Library:
         return {'items': [dict(row) for row in rows[offset:offset + limit]], 'total': len(rows), 'offset': offset,
                 'hasMore': offset + limit < len(rows)}
 
+    def _search(self, **query):
+        with self.inference.turn(self.closed.is_set, foreground=True) as active:
+            if not active:
+                raise RuntimeError('This library was closed. Search the current library again.')
+            return self.semantic.search(**query)
+
     def hybrid(self, query, where, values):
         """Combine thresholded semantic matches with bounded filename/camera evidence."""
         lexical_where, lexical_values = list(where), list(values)
@@ -311,7 +317,7 @@ class Library:
         ranking = {}
         if self.semantic.status()['indexed']:
             self.require_search()
-            ranking = dict(self.semantic.search(text=query))
+            ranking = dict(self._search(text=query))
         candidates = {row['id']: row for row in self.tiles(where, values, collapse=False) if row['id'] in ranking}
         candidates.update(lexical)
         def score(row):

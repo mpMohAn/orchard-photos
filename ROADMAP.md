@@ -289,3 +289,19 @@ See [saved People corrections](docs/people-decisions.md) for transaction, retent
 and conflict behavior. Resource admission and bounded collection work remain the
 next architecture milestone; representative accuracy and native shutdown acceptance
 remain open.
+
+## Architecture milestone 3 — conservative background People grouping
+
+Implements a versioned, disk-backed diverse reference bank (16 examples/person),
+resumable 128-face rebuild pages, bounded cosine comparisons, stricter automatic
+assignment and persisted reconsideration of unnamed groups. Named identities,
+confirmations, separations, deferred suggestions, same-photo contradictions and
+Undo holds are protected. Unconfirmed incoming matches cannot teach a named
+identity and grow a chain of incorrect assignments. Weak cases remain reviewable.
+
+One encoder-owned compute queue now spans libraries, model loading, semantic/face
+inference and matching, with foreground priority and background fairness. Manual
+suggestions stream all exemplars without holding the People mutation lock.
+[Background People grouping](docs/background-people.md) states the implementation,
+provisional thresholds and remaining limits. ANN search, full RAM/I/O budgets and
+representative real-photo quality validation remain separate milestones.

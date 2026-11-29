@@ -56,3 +56,8 @@ missing photos, atomic failure and retention. Browser workflows exercise persist
 Undo and Not sure through the real local API. These changes do not establish face
 recognition accuracy or deliver the proposed app-wide resource coordinator, durable
 stage scheduler, model-upgrade reconciliation or vector storage changes.
+
+With background regrouping enabled, Undo additionally holds restored unnamed
+groups against immediate automatic repetition. Confirmed unnamed faces, unchanged
+Not sure decisions and explicit exclusions are protected during reconsideration.
+See [background People grouping](background-people.md) for policy and limits.

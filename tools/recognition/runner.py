@@ -13,7 +13,7 @@ def run(truth, manifest_path, models, threshold=.5):
     import numpy as np
     from PIL import Image
 
-    from server import people_history
+    from server import face_matching, people_history
     from server.faces import MODEL_VERSION, MODELS, FaceEncoder, People
 
     images = observations(truth, True)
@@ -60,7 +60,9 @@ def run(truth, manifest_path, models, threshold=.5):
         db.executescript('''CREATE TABLE images(id TEXT PRIMARY KEY);
             CREATE TABLE people(id TEXT PRIMARY KEY,name TEXT);
             CREATE TABLE faces(id TEXT PRIMARY KEY,image_id TEXT,person TEXT,box TEXT,vector BLOB,crop BLOB,ignored INTEGER);''')
-        db.executemany('INSERT INTO people VALUES (?,?)', ((person, '') for person in enrolled.values()))
+        db.execute('CREATE TABLE people_separations(first TEXT,second TEXT,PRIMARY KEY(first,second))')
+        face_matching.setup(db)
+        db.executemany('INSERT INTO people VALUES (?,?)', ((person, person) for person in enrolled.values()))
         # Enroll first, preserving evaluation order. Evaluation labels are never used to assign identities.
         ordered = [item for item in images.values() if item['split'] == 'enrollment'] + [item for item in images.values() if item['split'] == 'evaluation']
         for item in ordered:

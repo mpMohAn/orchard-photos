@@ -32,6 +32,7 @@ with sqlite3.connect(Path(sys.argv[1]) / 'library.sqlite') as db:
         person = f'{index + 1:016x}'
         db.execute('INSERT INTO people VALUES (?,?)', (person, 'Amy' if index == 0 else ''))
         db.execute('INSERT INTO faces VALUES (?,?,?,?,?,?,0)', (f'{index + 1:024x}', image, person, '[0,0,1,1]', vector, b'crop'))
+        db.execute('INSERT INTO face_decisions VALUES (?,?)', (f'{index + 1:024x}', 'confirmed'))
         db.execute('INSERT INTO faces_processed VALUES (?)', (image,))
 `, directory]);
   const portrait = '<svg xmlns="http://www.w3.org/2000/svg" width="112" height="112"><rect width="112" height="112" fill="#dce8fb"/><circle cx="56" cy="42" r="22" fill="#8094b3"/></svg>';
