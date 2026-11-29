@@ -308,6 +308,35 @@ class LibraryTests(unittest.TestCase):
         self.library.scan()
         self.assertEqual((self.library.scan_state['state'], self.library.status()['counts']['images']), ('ready', 0))
 
+    def test_search_head_start_yields_after_300_and_resumes_after_scan(self):
+        self.library.scan_state = {'state': 'scanning', 'changed': 1000, 'done': 1}
+        indexed = [0]
+        def index(cancelled, resource):
+            self.assertFalse(cancelled())
+            indexed[0] = 300
+            self.assertTrue(cancelled())
+        with patch.object(self.library.semantic, 'status', side_effect=lambda: {'indexed': indexed[0]}), patch.object(self.library.semantic, 'index', side_effect=index), patch.object(self.library.groups, 'update') as groups:
+            self.library.index()
+            groups.assert_not_called()
+        self.library.scan_state = {'state': 'ready'}
+        with patch.object(self.library.semantic, 'index') as index, patch.object(self.library.groups, 'update', return_value=False) as groups:
+            self.library.index()
+            self.assertFalse(index.call_args.args[0]())
+            groups.assert_called_once()
+
+    def test_first_scan_commit_starts_search_before_scan_finishes(self):
+        events = []
+        def scan(progress, committed, cancelled, retry):
+            progress({'found': 2, 'done': 0, 'changed': 2})
+            committed()
+            events.append('scan-finished')
+            return {'found': 2, 'done': 2, 'changed': 2}
+        def immediate_thread(*, target, **kwargs):
+            return SimpleNamespace(start=target)
+        with patch.object(self.library.scanner, 'scan', side_effect=scan), patch.object(self.library.semantic.encoder, 'downloaded', return_value=True), patch.object(self.library.semantic, 'index', side_effect=lambda *args: events.append('search')), patch.object(self.library.groups, 'update', return_value=False), patch('server.library.threading.Thread', side_effect=immediate_thread):
+            self.library.scan()
+        self.assertEqual(events, ['search', 'scan-finished', 'search'])
+
 
 if __name__ == '__main__':
     unittest.main()

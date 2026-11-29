@@ -101,6 +101,8 @@ class Library:
 
             def committed():
                 self.revision += 1
+                if not self.closed.is_set() and self.semantic.encoder.downloaded() and not self.head_started():
+                    threading.Thread(target=self.index, daemon=True).start()
             self.stats = self.scanner.scan(progress, committed, self.closed.is_set, retry)
             self.stats['updated'] = datetime.now(UTC).isoformat()
             self.stats_path.write_text(json.dumps(self.stats), encoding='utf-8')
@@ -119,6 +121,12 @@ class Library:
             self.scan_lock.release()
             self.people.start()
 
+    def reading(self):
+        return self.scan_state.get('state') == 'scanning' and self.scan_state.get('changed', 0) > self.scan_state.get('done', 0)
+
+    def head_started(self):
+        return self.semantic.status()['indexed'] >= 300
+
     def index(self):
         """Prepare new images for visual search and group near-duplicates. A call made while this runs is folded
         into another round, so images a scan adds midway are not left waiting for the next scan."""
@@ -126,9 +134,9 @@ class Library:
         while self.index_wanted and not self.closed.is_set() and self.semantic_lock.acquire(blocking=False):
             try:
                 self.index_wanted = False
-                self.semantic.index(self.closed.is_set, self.inference)
+                self.semantic.index(lambda: self.closed.is_set() or (self.reading() and self.head_started()), self.inference)
                 with self.inference.turn(self.closed.is_set) as active:
-                    if active and self.groups.update():
+                    if active and not self.reading() and self.groups.update():
                         self.revision += 1
             except Exception:
                 logger.exception('Grouping near-duplicates failed')

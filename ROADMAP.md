@@ -305,3 +305,20 @@ suggestions stream all exemplars without holding the People mutation lock.
 [Background People grouping](docs/background-people.md) states the implementation,
 provisional thresholds and remaining limits. ANN search, full RAM/I/O budgets and
 representative real-photo quality validation remain separate milestones.
+
+## Architecture milestone 4 — measured Intel scan improvements
+
+Installed background-recognition verification is complete for `15be286`: 1,005
+existing face records, seven saved names and original face artifacts were preserved;
+all 14 named-gallery/search comparisons passed, generated reference banks stayed
+within 16 examples and grouping jobs completed. This is consistency validation,
+not independent face-identity accuracy.
+
+This milestone ports selected upstream scan scheduling and thumbnail encoding:
+newest-first continuous worker refill, immediate first publication, bounded
+one-second/128-record commits, WebP method 0 and an early approximately 300-image
+search head start using our shared compute admission. Generated Intel before/after
+measurements and reproduction are in [scan performance](docs/scan-performance.md).
+Originals, current caches, People decisions and Intel requirements are preserved.
+Representative recognition quality, preview gestures and native Quit acceptance
+remain separate roadmap work.
