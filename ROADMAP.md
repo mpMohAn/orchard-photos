@@ -278,3 +278,14 @@ responses; the timeline ignores canceled completions. Nine focused workflows,
 including an injected timeline-body abort, verify the fix. Runtime matching and
 stored identity data are unchanged. This small runtime fix is delivered separately
 from the development-only tools.
+
+## Architecture milestone 2 — saved People decisions
+
+Implemented additive assignment provenance, persisted “Not sure” suggestions and a
+bounded correction journal with conflict-aware Undo. Existing assignments remain
+unchanged by migration. The journal stores affected row deltas rather than complete
+catalog snapshots; explicit face-data clearing removes its retained artifacts.
+See [saved People corrections](docs/people-decisions.md) for transaction, retention
+and conflict behavior. Resource admission and bounded collection work remain the
+next architecture milestone; representative accuracy and native shutdown acceptance
+remain open.

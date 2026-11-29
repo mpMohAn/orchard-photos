@@ -93,6 +93,23 @@ with sqlite3.connect(Path(sys.argv[1]) / 'library.sqlite') as db:
   await expect(possible.getByText('No additional groups to suggest right now.')).toBeVisible();
   await expect(corrections).not.toHaveAttribute('open');
   await page.screenshot({ path: 'test-results/people-batch-added.png' });
+  // The latest persisted correction can be undone after reopening the page.
+  await view.getByRole('button', { name: 'Undo last correction', exact: true }).click();
+  await expect(page.locator('.picture')).toHaveCount(25);
+  await expect(possible.getByRole('checkbox')).toHaveCount(1);
+  expect((await (await page.request.get('/api/images?q=Amy&limit=80')).json()).total).toBe(25);
+  await possible.getByRole('button', { name: 'Not sure', exact: true }).click();
+  await expect(possible.locator('.possible-match')).toHaveCount(0);
+  await page.reload();
+  await page.getByRole('button', { name: 'People', exact: true }).click();
+  await page.locator('.people-grid .person-card').filter({ hasText: 'Amy' }).click();
+  await expect(possible.getByText('No additional groups to suggest right now.')).toBeVisible();
+  await view.getByRole('button', { name: 'Undo last correction', exact: true }).click();
+  await expect(possible.getByRole('checkbox')).toHaveCount(1);
+  await possible.getByRole('checkbox').check();
+  await possible.getByRole('button', { name: 'Add selected to Amy (1)', exact: true }).click();
+  await expect(page.locator('.picture')).toHaveCount(26);
+
   const restored = await page.request.post('/api/folder', { data: { path: original } });
   expect(restored.ok()).toBe(true);
   await page.unrouteAll({ behavior: 'wait' });

@@ -190,3 +190,161 @@ library.close()
         self.people.update({'action': 'match', 'target': person, 'sources': [source, source]})
         self.assertEqual(self.library.pictures({'q': 'Family'})['total'], 26)
         self.assertEqual(self.people.suggestions(person)['total'], len(ids) - 26)
+
+    def undo_latest(self):
+        return self.people.update({'action': 'undo', 'id': self.people.status()['undo']['id']})
+
+    def test_decision_migration_keeps_legacy_assignments_and_restart(self):
+        person = self.group([(self.ids[0], self.front)], 'Saved')
+        face = self.people.members(person)[0]
+        self.assertEqual(face['decision'], 'saved')
+        self.people.update({'action': 'name', 'person': person, 'name': 'Renamed'})
+        self.people = People(self.library)
+        self.assertEqual(self.people.members(person)[0]['decision'], 'confirmed')
+        self.assertEqual(self.people.members(person)[0]['id'], face['id'])
+        self.undo_latest()
+        self.assertEqual(self.people.members(person)[0]['decision'], 'saved')
+        self.assertEqual(self.people.members(person)[0]['name'], 'Saved')
+
+    def test_undo_merge_restores_groups_and_exact_search(self):
+        target = self.group([(self.ids[0], self.front)], 'Family')
+        source = self.group([(self.ids[1], self.front)])
+        self.people.update({'action': 'match', 'target': target, 'sources': [source]})
+        self.assertEqual(self.library.pictures({'q': 'Family'})['total'], 2)
+        decisions = {row['image_id']: row['decision'] for row in self.people.members(target)}
+        self.assertEqual(decisions[self.ids[0]], 'saved')
+        self.assertEqual(decisions[self.ids[1]], 'confirmed')
+        self.undo_latest()
+        self.assertEqual(self.library.pictures({'q': 'Family'})['total'], 1)
+        self.assertEqual(len(self.people.members(source)), 1)
+
+    def test_undo_ignore_restores_artifacts_and_separate_restores_constraints(self):
+        person = self.group([(self.ids[0], self.front), (self.ids[1], self.front)], 'Family')
+        face = self.people.members(person)[0]['id']
+        self.people.update({'action': 'ignore', 'face': face})
+        self.assertIsNone(self.people.crop(face))
+        self.undo_latest()
+        self.assertEqual(self.people.crop(face), b'crop')
+        self.people.update({'action': 'separate', 'face': face})
+        self.undo_latest()
+        self.assertEqual(len(self.people.members(person)), 2)
+        with connect(self.library.directory) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM people_separations').fetchone()[0], 0)
+
+    def test_undo_refuses_new_background_members_atomically(self):
+        person = self.group([(self.ids[0], self.front)])
+        self.people.update({'action': 'name', 'person': person, 'name': 'Family'})
+        with connect(self.library.directory) as db:
+            self.people._store(db, self.ids[1], self.front, [0, 0, 1, 1], b'new')
+        self.assertEqual(self.people.members(person)[1]['decision'], 'automatic')
+        with self.assertRaisesRegex(ValueError, 'newer work'):
+            self.undo_latest()
+        self.assertEqual(self.library.pictures({'q': 'Family'})['total'], 2)
+        self.assertIsNotNone(self.people.status()['undo'])
+
+    def test_unrelated_changes_allow_undo_but_stale_command_does_not(self):
+        person = self.group([(self.ids[0], self.front)])
+        self.people.update({'action': 'name', 'person': person, 'name': 'Family'})
+        old = self.people.status()['undo']['id']
+        other = self.group([(self.ids[1], self.profile)])
+        self.undo_latest()
+        self.assertEqual(len(self.people.members(other)), 1)
+        self.people.update({'action': 'name', 'person': person, 'name': 'Again'})
+        with self.assertRaisesRegex(ValueError, 'latest correction changed'):
+            self.people.update({'action': 'undo', 'id': old})
+        self.assertEqual(self.people.members(person)[0]['name'], 'Again')
+
+    def test_not_sure_survives_restart_without_rejecting_and_reconsiders_evidence(self):
+        target = self.group([(self.ids[0], self.front)], 'Family')
+        source = self.group([(self.ids[1], self.front)])
+        self.assertEqual(self.candidates(target), [source])
+        self.people.update({'action': 'defer', 'target': target, 'sources': [source]})
+        self.people = People(self.library)
+        self.assertEqual(self.candidates(target), [])
+        with connect(self.library.directory) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM people_separations').fetchone()[0], 0)
+        self.group([(self.ids[2], self.profile)])
+        self.assertEqual(self.candidates(target), [])
+        self.undo_latest()
+        self.assertEqual(self.candidates(target), [source])
+        self.people.update({'action': 'defer', 'target': target, 'sources': [source]})
+        with connect(self.library.directory) as db:
+            db.execute('UPDATE faces SET vector=? WHERE person=?', ((self.front * .99).tobytes(), source))
+        self.assertEqual(self.candidates(target), [source])
+
+    def test_clear_erases_history_decisions_and_deferred_artifacts(self):
+        person = self.group([(self.ids[0], self.front)])
+        face = self.people.members(person)[0]['id']
+        self.people.update({'action': 'name', 'person': person, 'name': 'Family'})
+        self.people.update({'action': 'ignore', 'face': face})
+        self.people.update({'action': 'clear', 'confirmed': True})
+        self.assertIsNone(self.people.status()['undo'])
+        with connect(self.library.directory) as db:
+            for table in ('face_decisions', 'people_history', 'people_deferred'):
+                self.assertEqual(db.execute(f'SELECT count(*) FROM {table}').fetchone()[0], 0)
+
+    def test_history_is_bounded_and_group_move_does_not_copy_embeddings(self):
+        person = self.group([(self.ids[0], self.front)])
+        for index in range(25):
+            self.people.update({'action': 'name', 'person': person, 'name': f'Person {index}'})
+        with connect(self.library.directory) as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM people_history').fetchone()[0], 20)
+            payload = db.execute('SELECT payload FROM people_history ORDER BY id DESC LIMIT 1').fetchone()[0]
+            self.assertNotIn('artifacts', payload)
+            self.assertNotIn(self.front.tobytes().hex().upper(), payload)
+
+    def test_old_schema_migration_does_not_invent_confirmation_or_reassign(self):
+        person = self.group([(self.ids[0], self.front)], 'Family')
+        original = self.people.members(person)[0]
+        with connect(self.library.directory) as db:
+            for table in ('face_decisions', 'people_deferred', 'people_history'):
+                db.execute(f'DROP TABLE {table}')
+        migrated = People(self.library)
+        self.assertEqual(migrated.members(person)[0], original)
+        self.assertIsNone(migrated.status()['undo'])
+
+    def test_undo_detects_changed_vectors_and_missing_photos(self):
+        person = self.group([(self.ids[0], self.front)])
+        self.people.update({'action': 'name', 'person': person, 'name': 'Family'})
+        with connect(self.library.directory) as db:
+            db.execute('UPDATE faces SET vector=? WHERE person=?', (self.profile.tobytes(), person))
+        with self.assertRaisesRegex(ValueError, 'newer work'):
+            self.undo_latest()
+        with connect(self.library.directory) as db:
+            db.execute('UPDATE faces SET vector=? WHERE person=?', (self.front.tobytes(), person))
+            db.execute('DELETE FROM images WHERE id=?', (self.ids[0],))
+        with self.assertRaisesRegex(ValueError, 'newer work|original photo'):
+            self.people.update({'action': 'undo', 'id': self.people.status()['undo']['id']})
+
+    def test_failed_batch_is_atomic_and_rejection_can_be_undone(self):
+        target = self.group([(self.ids[0], self.front)], 'Family')
+        source = self.group([(self.ids[1], self.front)])
+        with self.assertRaises(ValueError):
+            self.people.update({'action': 'match', 'target': target, 'sources': [source, 'missing']})
+        self.assertEqual(self.library.pictures({'q': 'Family'})['total'], 1)
+        self.assertIsNone(self.people.status()['undo'])
+        self.people.update({'action': 'reject', 'target': target, 'sources': [source]})
+        self.assertEqual(self.candidates(target), [])
+        self.undo_latest()
+        self.assertEqual(self.candidates(target), [source])
+
+    def test_undo_confirmation_restores_automatic_provenance(self):
+        with connect(self.library.directory) as db:
+            self.people._store(db, self.ids[0], self.front, [0, 0, 1, 1], b'crop')
+            person = db.execute('SELECT person FROM faces').fetchone()[0]
+        self.people.update({'action': 'name', 'person': person, 'name': 'Family'})
+        self.assertEqual(self.people.members(person)[0]['decision'], 'confirmed')
+        self.undo_latest()
+        self.assertEqual(self.people.members(person)[0]['decision'], 'automatic')
+
+    def test_undo_refreshed_deferral_restores_previous_evidence(self):
+        target = self.group([(self.ids[0], self.front)], 'Family')
+        source = self.group([(self.ids[1], self.front)])
+        self.people.update({'action': 'defer', 'target': target, 'sources': [source]})
+        with connect(self.library.directory) as db:
+            original = db.execute('SELECT evidence FROM people_deferred').fetchone()[0]
+            db.execute('UPDATE faces SET vector=? WHERE person=?', ((self.front * .99).tobytes(), source))
+        self.people.update({'action': 'defer', 'target': target, 'sources': [source]})
+        self.undo_latest()
+        with connect(self.library.directory) as db:
+            self.assertEqual(db.execute('SELECT evidence FROM people_deferred').fetchone()[0], original)

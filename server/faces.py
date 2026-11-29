@@ -12,6 +12,7 @@ import urllib.request
 import numpy as np
 from PIL import Image
 
+from server import people_history
 from server.cache import connect
 from server.scanner import refuse_oversized, scaled
 
@@ -150,6 +151,7 @@ class People:
             db.execute('CREATE INDEX IF NOT EXISTS faces_image ON faces(image_id)')
             db.execute('CREATE TABLE IF NOT EXISTS faces_processed (image_id TEXT PRIMARY KEY)')
             db.execute('CREATE TABLE IF NOT EXISTS people_separations (first TEXT, second TEXT, PRIMARY KEY(first,second))')
+            people_history.setup(db)
             settings = db.execute('SELECT enabled,paused,version FROM people_settings').fetchone()
         self.enabled, self.paused = map(bool, settings[:2])
         self.compatible = settings[2] == MODEL_VERSION
@@ -161,12 +163,13 @@ class People:
         with self.lock, connect(self.library.directory, rows=True) as db:
             db.execute('DELETE FROM faces WHERE image_id NOT IN (SELECT id FROM images)')
             db.execute('DELETE FROM faces_processed WHERE image_id NOT IN (SELECT id FROM images)')
+            db.execute('DELETE FROM face_decisions WHERE id NOT IN (SELECT id FROM faces)')
             processed = db.execute('SELECT count(*) FROM faces_processed').fetchone()[0]
             total = db.execute('SELECT count(*) FROM images').fetchone()[0]
             groups = [dict(row) for row in db.execute('''SELECT p.id,p.name,count(DISTINCT f.image_id) AS photos,min(f.id) AS cover
                 FROM people p JOIN faces f ON f.person=p.id WHERE f.ignored=0 GROUP BY p.id ORDER BY photos DESC,p.id''')]
             groups.sort(key=lambda person: (not bool(person['name'].strip()), person['name'].casefold(), -person['photos'], person['id']))
-            return {'enabled': self.enabled, 'paused': self.paused, 'state': self.state, 'error': self.error, 'processed': processed, 'total': total, 'people': groups}
+            return {'enabled': self.enabled, 'paused': self.paused, 'state': self.state, 'error': self.error, 'processed': processed, 'total': total, 'people': groups, 'undo': people_history.latest(db)}
 
     def start(self):
         if self.compatible and self.enabled and not self.paused and not self.library.closed.is_set() and self.worker_lock.acquire(blocking=False):
@@ -249,11 +252,13 @@ class People:
         matches = sorted(((score, person) for person, score in scores.items()), reverse=True)
         person = matches[0][1] if matches and matches[0][0] >= MATCH and (len(matches) == 1 or matches[0][0] - matches[1][0] >= .06) else secrets.token_hex(8)
         db.execute('INSERT OR IGNORE INTO people(id) VALUES (?)', (person,))
-        db.execute('INSERT INTO faces VALUES (?,?,?,?,?,?,0)', (secrets.token_hex(12), image_id, person, json.dumps(box), vector.astype('<f4').tobytes(), crop))
+        face = secrets.token_hex(12)
+        db.execute('INSERT INTO faces VALUES (?,?,?,?,?,?,0)', (face, image_id, person, json.dumps(box), vector.astype('<f4').tobytes(), crop))
+        db.execute('INSERT INTO face_decisions VALUES (?,?)', (face, 'automatic'))
 
     def members(self, person):
         with self.lock, connect(self.library.directory, rows=True) as db:
-            return [dict(row) for row in db.execute('''SELECT f.id,f.image_id,f.box,f.person,p.name FROM faces f JOIN people p ON p.id=f.person
+            return [dict(row) for row in db.execute('''SELECT f.id,f.image_id,f.box,f.person,p.name,coalesce(d.state,'saved') AS decision FROM faces f JOIN people p ON p.id=f.person LEFT JOIN face_decisions d ON d.id=f.id
                 WHERE f.person=? AND f.ignored=0 AND f.image_id IN (SELECT id FROM images) ORDER BY f.image_id,f.id''', (person,))]
 
     @staticmethod
@@ -291,11 +296,14 @@ class People:
             if person not in named:
                 return {'items': [], 'total': 0}
             blocked = {tuple(row) for row in db.execute('SELECT first,second FROM people_separations')}
+            deferred = dict(db.execute('SELECT source,evidence FROM people_deferred WHERE target=?', (person,)))
             items = []
             for source, group in groups.items():
                 if group['name'].strip() or not group['valid'] or not group['vectors']:
                     continue
                 if tuple(sorted((source, person))) in blocked or group['photos'] & groups[person]['photos']:
+                    continue
+                if source in deferred and deferred[source] == people_history.evidence(db, person, source, MODEL_VERSION):
                     continue
                 features = np.stack(group['vectors'])
                 confidence = self._similarities(features, named[person])
@@ -370,8 +378,27 @@ class People:
         if action in {'enable', 'resume'} and not self.compatible:
             raise ValueError('Clear the older face data explicitly before enabling this model version.')
         with self.lock, connect(self.library.directory) as db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('PRAGMA secure_delete=ON')
+            manual = action in {'name', 'match', 'reject', 'defer', 'merge', 'assign', 'separate', 'ignore'}
+            confirmed = []
+            if manual:
+                people_history.begin(db)
+                sources = ([values.get('person')] if action == 'name' else [values.get('source')] if action == 'merge'
+                           else values.get('sources', []) if action == 'match' else [])
+                if isinstance(sources, list) and all(isinstance(source, str) for source in sources):
+                    for source in sources:
+                        confirmed.extend(row[0] for row in db.execute('SELECT id FROM faces WHERE person=? AND ignored=0', (source,)))
+                if action == 'assign' and isinstance(values.get('face'), str):
+                    row = db.execute('SELECT person FROM faces WHERE id=?', (values.get('face'),)).fetchone()
+                    if row:
+                        confirmed = [item[0] for item in db.execute('SELECT id FROM faces WHERE person=? AND ignored=0', (row[0],))] if values.get('scope') == 'group' else [values.get('face')]
+                elif action == 'separate':
+                    confirmed = [values.get('face')]
             enabled, paused = self.enabled, self.paused
-            if action == 'enable':
+            if action == 'undo':
+                people_history.undo(db, values.get('id'))
+            elif action == 'enable':
                 if values.get('consent') is not True:
                     raise ValueError('Confirm local face processing before enabling People.')
                 enabled, paused = True, False
@@ -387,11 +414,11 @@ class People:
                 db.execute('PRAGMA secure_delete=ON')
                 enabled, paused = False, False
                 db.execute('UPDATE people_settings SET version=? WHERE id=1', (MODEL_VERSION,))
-                for table in ('faces', 'people', 'faces_processed', 'people_separations'):
+                for table in ('faces', 'people', 'faces_processed', 'people_separations', 'face_decisions', 'people_deferred', 'people_history'):
                     db.execute(f'DELETE FROM {table}')
             elif action == 'name':
                 selected_person = self._name_group(db, values.get('person'), values.get('name'))
-            elif action in {'match', 'reject'}:
+            elif action in {'match', 'reject', 'defer'}:
                 target = values.get('target')
                 sources = values.get('sources')
                 if not isinstance(target, str) or not isinstance(sources, list) or not 1 <= len(sources) <= 24 or any(not isinstance(source, str) for source in sources):
@@ -407,6 +434,8 @@ class People:
                 for source in sources:
                     if action == 'match':
                         self._merge_groups(db, source, target)
+                    elif action == 'defer':
+                        db.execute('INSERT INTO people_deferred VALUES (?,?,?) ON CONFLICT(target,source) DO UPDATE SET evidence=excluded.evidence', (target, source, people_history.evidence(db, target, source, MODEL_VERSION)))
                     else:
                         db.execute('INSERT OR IGNORE INTO people_separations VALUES (?,?)', tuple(sorted((source, target))))
                 selected_person = target
@@ -459,6 +488,10 @@ class People:
                         db.execute('INSERT OR IGNORE INTO people_separations VALUES (?,?)', tuple(sorted((other, person))))
             else:
                 raise ValueError('Choose a supported People action.')
+            for face in confirmed:
+                db.execute('INSERT INTO face_decisions VALUES (?,?) ON CONFLICT(id) DO UPDATE SET state=excluded.state', (face, 'confirmed'))
+            if manual:
+                people_history.finish(db, action)
             db.execute('UPDATE people_settings SET enabled=?,paused=? WHERE id=1', (enabled, paused))
             db.commit()
             self.enabled, self.paused = enabled, paused

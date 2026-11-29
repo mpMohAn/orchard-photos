@@ -13,6 +13,7 @@ def run(truth, manifest_path, models, threshold=.5):
     import numpy as np
     from PIL import Image
 
+    from server import people_history
     from server.faces import MODEL_VERSION, MODELS, FaceEncoder, People
 
     images = observations(truth, True)
@@ -55,6 +56,7 @@ def run(truth, manifest_path, models, threshold=.5):
     enrolled = {identity: f'{index:016x}' for index, identity in enumerate(truth['enrolled'], 1)}
     reverse = {value: key for key, value in enrolled.items()}
     with closing(sqlite3.connect(':memory:')) as db:
+        people_history.setup(db)
         db.executescript('''CREATE TABLE images(id TEXT PRIMARY KEY);
             CREATE TABLE people(id TEXT PRIMARY KEY,name TEXT);
             CREATE TABLE faces(id TEXT PRIMARY KEY,image_id TEXT,person TEXT,box TEXT,vector BLOB,crop BLOB,ignored INTEGER);''')

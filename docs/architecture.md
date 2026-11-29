@@ -9,3 +9,9 @@ The core decisions are to keep recognition automatic after one-time setup, prese
 Implementation stays within the original performance/UI roadmap: instrument and bound existing work; remove full-collection page materialization; add durable stage/version ownership and safe migrations; compare existing threads with one owned recognition worker; introduce memory-mapped storage only if measured costs justify it. Numerical settings in the report are tuning candidates, not validated guarantees.
 
 The supplied software-design book was reviewed selectively with exact PDF-page references. No runtime, requirements, model, original-photo or personal-index changes were made during the architecture review.
+
+**Implementation update, 29 November 2026:** validation tools and the first saved
+People decision layer are implemented separately from the remaining proposal.
+[Saved People corrections](people-decisions.md) documents additive provenance,
+deferral and bounded, conflict-aware Undo. The resource coordinator, stage scheduler,
+model-upgrade reconciliation and storage alternatives above remain proposed.

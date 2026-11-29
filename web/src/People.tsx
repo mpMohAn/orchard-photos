@@ -6,10 +6,10 @@ import useCollection from './useCollection';
 import { post, request, type Picture } from './types';
 
 interface Person { id: string; name: string; photos: number; cover: string }
-interface Face { id: string; image_id: string; box: string; person?: string; name?: string }
+interface Face { id: string; image_id: string; box: string; person?: string; name?: string; decision?: string }
 interface Candidate { id: string; photos: number; cover: string; faces: string[]; score: number }
 interface Suggestions { items: Candidate[]; total: number }
-interface State { enabled: boolean; paused: boolean; state: string; error: string; processed: number; total: number; people: Person[]; selectedPerson?: string }
+interface State { enabled: boolean; paused: boolean; state: string; error: string; processed: number; total: number; people: Person[]; selectedPerson?: string; undo?: { id: number; action: string } | null }
 
 const personNames = new Intl.Collator(undefined, { sensitivity: 'base', numeric: true });
 
@@ -99,7 +99,7 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
       const result = await post<State>('/api/people', values);
       stateRequest.current += 1;
       setState(result);
-      if (values.action === 'match' || values.action === 'reject') {
+      if (values.action === 'match' || values.action === 'reject' || values.action === 'defer') {
         const removed = new Set(values.sources as string[]);
         setSuggestions(previous => previous && ({
           items: previous.items.filter(item => !removed.has(item.id)),
@@ -110,7 +110,7 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
         const destination = result.people.find(item => item.id === result.selectedPerson);
         setFeedback(values.action === 'match'
           ? `Added ${removed.size} ${removed.size === 1 ? 'match' : 'matches'} to ${destination?.name}. Now ${destination?.photos.toLocaleString()} photos.`
-          : `Dismissed ${removed.size} possible ${removed.size === 1 ? 'match' : 'matches'}.`);
+          : values.action === 'defer' ? 'Set aside for now. These groups will be reconsidered when their face evidence changes.' : `Dismissed ${removed.size} possible ${removed.size === 1 ? 'match' : 'matches'}.`);
       } else setSuggestionRevision(value => value + 1);
       const resolved = result.selectedPerson ?? person;
       if (resolved && !result.people.some(item => item.id === resolved)) {
@@ -140,6 +140,7 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
     <header className="people-heading"><div>{person && <button className="text-button" onClick={() => setPerson('')}><ArrowLeft />People</button>}<h1>{selected ? selected.name || 'Unnamed person' : 'People'}</h1></div>
       {state?.enabled && <div className="people-progress"><span role="status">{state.processed.toLocaleString()} of {state.total.toLocaleString()} photos checked{state.paused ? ' · Paused' : state.state === 'loading' ? ' · Setting up' : state.state === 'indexing' ? ' · Processing' : state.state === 'waiting' ? ' · Waiting for processing time' : ''}</span><button className="text-button" disabled={busy} onClick={() => void update({ action: state.paused ? 'resume' : 'pause' })}>{state.paused ? 'Resume' : 'Pause'}</button>{state.state === 'error' && <button className="text-button" disabled={busy} onClick={() => void update({ action: 'resume' })}>Retry</button>}</div>}
     </header>
+    {state?.undo && <p><button className="text-button secondary" disabled={busy} onClick={() => void update({ action: 'undo', id: state.undo?.id })}>Undo last correction</button><span className="muted"> Names, matches and corrections are saved on this Mac.</span></p>}
     {stateError && <p className="error-copy" role="alert">{stateError} <button className="text-button" onClick={() => void refresh()}>Retry People</button></p>}
     {error || state?.error ? <p className="error-copy" role="alert">{error || state?.error}</p> : null}
     {!state ? !stateError && <p role="status">Loading People…</p> : !state.enabled ? <div className="people-setup"><Users /><h2>Find the people in your photos</h2><p>Group similar faces on this Mac, then add names and correct matches.</p><p className="muted">Setup downloads about 39 MB of face models once. Face processing uses up to two CPU threads and saves progress as it goes.</p><label className="check"><input type="checkbox" checked={consent} onChange={event => setConsent(event.target.checked)} /><span>Enable local face processing for this library.</span></label><button className="text-button primary" disabled={!consent || busy} onClick={() => void update({ action: 'enable', consent: true })}>Enable People</button></div>
@@ -162,6 +163,7 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
             })} /><span>{candidate.photos.toLocaleString()} {candidate.photos === 1 ? 'photo' : 'photos'}</span></label>
             <div className="possible-match-faces">{candidate.faces.map(face => <img key={face} src={`/api/people/face/${face}`} alt="Possible matching face" loading="lazy" decoding="async" />)}</div>
             <button className="text-button" disabled={busy} onClick={() => setPerson(candidate.id)}>Review group</button>
+            <button className="text-button" disabled={busy} onClick={() => void update({ action: 'defer', target: person, sources: [candidate.id] })}>Not sure</button>
             <button className="text-button" disabled={busy} onClick={() => void update({ action: 'reject', target: person, sources: [candidate.id] })}>Different person</button>
           </div>)}</div>
           <button className="text-button secondary" disabled={busy || !matches.size} onClick={() => void update({ action: 'match', target: person, sources: [...matches] })}>Add selected to {selected.name}{matches.size ? ` (${matches.size})` : ''}</button>
@@ -170,7 +172,7 @@ export default function People({ onOpen, preview, revision = 0 }: { onOpen?: (pi
       </section>}
       <details key={`${person}:${!!selected.name}`} className="face-corrections" open={expandedPerson === person} onToggle={event => setExpandedPerson(event.currentTarget.open ? person : '')}><summary>{selected.name ? 'Correct face matches' : 'Review detected faces'}</summary><p className="muted">{selected.name ? 'These faces are assigned to this person. Change an incorrect match or dismiss a false detection.' : 'Name this group or match it to an existing person.'}</p><div className="face-review-grid">{faces.map(face => {
         const assignedName = selected?.name || face.name || '';
-        return <div key={face.id}><img loading="lazy" decoding="async" src={`/api/people/face/${face.id}`} alt="Detected face" /><span className="face-assignment" data-named={!!assignedName || undefined}>{assignedName && <Check />}{assignedName || 'Unnamed person'}</span><button className="text-button" disabled={busy} onClick={() => setPicker(face.id)}>{assignedName ? 'Change person' : 'Name or match person'}</button><button className="text-button" disabled={busy} onClick={() => void update({ action: 'separate', face: face.id })}>Separate face</button><button className="text-button" disabled={busy} onClick={() => void update({ action: 'ignore', face: face.id })}>Not a face</button></div>;
+        return <div key={face.id}><img loading="lazy" decoding="async" src={`/api/people/face/${face.id}`} alt="Detected face" /><span className="face-assignment" data-named={!!assignedName || undefined}>{assignedName && <Check />}{assignedName || 'Unnamed person'}</span><span className="muted">{face.decision === 'confirmed' ? 'Confirmed by you' : face.decision === 'automatic' ? 'Automatic match' : 'Saved assignment'}</span><button className="text-button" disabled={busy} onClick={() => setPicker(face.id)}>{assignedName ? 'Change person' : 'Name or match person'}</button><button className="text-button" disabled={busy} onClick={() => void update({ action: 'separate', face: face.id })}>Separate face</button><button className="text-button" disabled={busy} onClick={() => void update({ action: 'ignore', face: face.id })}>Not a face</button></div>;
       })}</div></details>
       {collection.pending && <p className="collection-update" role="status">New or updated photos are available. <button className="text-button secondary" onClick={collection.refresh}>Refresh photos</button></p>}
       {collection.error && <p role="alert">{collection.error} <button className="text-button" onClick={collection.refresh}>Retry photos</button></p>}
