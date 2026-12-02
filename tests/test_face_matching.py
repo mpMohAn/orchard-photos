@@ -197,6 +197,34 @@ class BackgroundMatchingTests(unittest.TestCase):
             People._store(db, self.ids[5], appearance(100), [], b'new')
             self.assertNotEqual(db.execute('SELECT person FROM faces WHERE image_id=?', (self.ids[5],)).fetchone()[0], 'known')
 
+    def test_confirming_new_appearance_unlocks_later_matches_without_overriding_rejection(self):
+        self.group('known', [0], 'Person', confirmed=True)
+        self.group('profile', [55], image_offset=1)
+        self.group('later', [100], image_offset=2)
+        self.group('rejected', [-55], image_offset=3)
+        self.people.update({'action': 'reject', 'target': 'known', 'sources': ['rejected']})
+        self.people._regroup(lambda: False)
+        self.assertEqual(len(self.people.members('later')), 1)
+        # An automatic match cannot teach this appearance until explicitly confirmed.
+        self.people.update({'action': 'assign', 'face': 'profile-00000', 'person': 'known'})
+        self.people._regroup(lambda: False)
+        self.assertEqual(self.people.members('later'), [])
+        self.assertEqual(len(self.people.members('known')), 3)
+        self.assertEqual(len(self.people.members('rejected')), 1)
+        reopened = People(self.library)
+        self.assertEqual({item['image_id'] for item in reopened.members('known')},
+                         {self.ids[0], self.ids[1], self.ids[2]})
+        self.assertEqual(self.library.pictures({'q': 'Person'})['total'], 3)
+
+    def test_lower_score_acceptance_does_not_override_same_photo_or_mixed_group(self):
+        self.group('known', [0], 'Person', confirmed=True)
+        self.group('same-photo', [55], image_offset=0)
+        self.group('mixed', [55, 100], image_offset=2)
+        self.people._regroup(lambda: False)
+        self.assertEqual(len(self.people.members('known')), 1)
+        self.assertEqual(len(self.people.members('same-photo')), 1)
+        self.assertEqual(len(self.people.members('mixed')), 2)
+
     def test_lower_score_still_competes_against_legacy_named_rival(self):
         self.group('confirmed', [0], 'One', confirmed=True)
         self.group('legacy', [110], 'Two', image_offset=1)
