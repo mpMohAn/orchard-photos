@@ -11,12 +11,12 @@ from pathlib import Path
 from PIL import Image
 import sys
 folder=Path(sys.argv[1]);folder.mkdir()
-for index in range(3):Image.new('RGB',(32,32),(index*40,80,100)).save(folder/f'{index}.png')
+for index in range(4):Image.new('RGB',(32,32),(index*40,80,100)).save(folder/f'{index}.png')
 `, folder]);
   const opened = await page.request.post('/api/folder', { data: { path: folder } });
   expect(opened.ok()).toBe(true);
   const status = await opened.json();
-  await expect.poll(async () => (await (await page.request.get('/api/images')).json()).total).toBe(3);
+  await expect.poll(async () => (await (await page.request.get('/api/images')).json()).total).toBe(4);
   const directory = join(dirname(original), 'data', 'libraries', status.folder.id);
   execFileSync(PYTHON, ['-c', `
 from array import array
@@ -24,12 +24,13 @@ from pathlib import Path
 import math,sqlite3,sys
 with sqlite3.connect(Path(sys.argv[1])/'library.sqlite') as db:
  ids=[r[0] for r in db.execute('SELECT id FROM images ORDER BY id')]
- for index,degrees in enumerate((0,5,50)):
+ # The 50-degree sample has enough competition from Pat to require review.
+ for index,degrees in enumerate((0,5,50,105)):
   person=f'{index+1:016x}';face=f'{index+1:024x}'
   vector=array('f',[math.cos(math.radians(degrees)),math.sin(math.radians(degrees))]+[0]*126).tobytes()
-  db.execute('INSERT INTO people VALUES (?,?)',(person,'Alex' if index==0 else ''))
+  db.execute('INSERT INTO people VALUES (?,?)',(person,'Alex' if index==0 else 'Pat' if index==3 else ''))
   db.execute('INSERT INTO faces VALUES (?,?,?,?,?,?,0)',(face,ids[index],person,'[0,0,1,1]',vector,b'crop'))
-  if index==0:db.execute('INSERT INTO face_decisions VALUES (?,?)',(face,'confirmed'))
+  if index in (0,3):db.execute('INSERT INTO face_decisions VALUES (?,?)',(face,'confirmed'))
   db.execute('INSERT INTO faces_processed VALUES (?)',(ids[index],))
 `, directory]);
   const portrait = '<svg xmlns="http://www.w3.org/2000/svg" width="112" height="112"><rect width="112" height="112" fill="#dce8fb"/></svg>';
