@@ -23,9 +23,14 @@ Work grows with identities and their retained references. At very large identity
 counts an ANN alternative requires a separate benchmark and candidate-recall test;
 there is no constant-time or unlimited-library performance claim.
 
-Automatic named-person candidates require cosine >= 0.75 and a margin >= 0.12 over
-the next named identity. Unnamed fragments are not treated as competing named
-identities. Automatic incoming matches cannot become anchors for a named person
+Automatic named-person candidates retain the cosine >= 0.75 / margin >= 0.12
+path for saved references. A lower-score path (cosine >= 0.50) requires an
+explicitly confirmed reference to agree with the best identity across all saved
+named references, and requires a margin >= 0.12 in both comparisons. Legacy-only
+references do not gain this lower threshold. Strong anonymous evidence is kept
+with its unnamed fragment first, so regrouping can inspect its whole membership
+before transferring it. An inconsistent strong anonymous bank does not fall
+through to a weaker name. Automatic incoming matches cannot become anchors for a named person
 until confirmed, preventing progressive drift through unconfirmed matches. Legacy
 saved references remain usable without inventing historical confirmation.
 
@@ -34,6 +39,23 @@ Unknown-person clustering requires cosine >= 0.90, margin >= 0.12, and similarit
 single-link chains. Close competing identities, weak evidence, invalid vectors and
 mixed groups remain unresolved. These thresholds are conservative engineering
 starting points, not calibrated probabilities or proof of real-world accuracy.
+
+Policy `diverse-references-v2` rebuilds only the generated reference banks and
+queues existing unnamed fragments. Names, original embeddings/crops, explicit
+confirmations, separations, deferrals and Undo records are retained. The existing
+YuNet/SFace model version is unchanged; no model download, fingerprint conversion
+or full photo reindex is required.
+
+The fixed public-photo worker replays on 2 December 2026 improved known-person
+acceptance from 189/210 to 210/210 on AT&T/ORL and from 4/12 to 11/12 on the color
+event pilot, with no wrong-name assignments observed across 108 unknown-person
+test photos. The remaining color target was not detected. These are limited,
+photo-held-out development checks, not independent representative calibration:
+the color pilot informed this change, training/event overlap is uncertain, and
+lookalike coverage is insufficient to claim a zero false-match risk. Numeric
+lookalike, legacy-rival, anonymous-chain, unconfirmed-anchor and migration tests
+cover policy safeguards separately. No probabilities or universal accuracy
+percentage are inferred from the observed scores.
 The [OpenCV SFace example](https://github.com/opencv/opencv_zoo/blob/main/models/face_recognition_sface/sface.py)
 uses a different demonstration threshold; that number cannot certify this app's
 alignment, reference selection or automatic group policy. The existing lower review

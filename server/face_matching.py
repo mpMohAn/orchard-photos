@@ -6,10 +6,11 @@ import numpy as np
 
 from server import people_history
 
-VERSION = 'diverse-references-v1'
+VERSION = 'diverse-references-v2'
 REFERENCES = 16
 BATCH = 128
 AUTO_MATCH = .75
+CONFIRMED_MATCH = .50
 AUTO_MARGIN = .12
 UNNAMED_MATCH = .90
 
@@ -121,7 +122,7 @@ def remember(db, face, person, feature):
     db.execute('DELETE FROM face_reference_dirty WHERE person=?', (person,))
 
 
-def winners(db, queries, exclude=None, cancelled=lambda: False, resource=None, named=None):
+def winners(db, queries, exclude=None, cancelled=lambda: False, resource=None, named=None, confirmed=False):
     """Exact comparison against the reference bank, not an approximate ANN lookup.
 
     At most 128 queries x 128 references enter a cosine matrix. Only two best
@@ -133,6 +134,8 @@ def winners(db, queries, exclude=None, cancelled=lambda: False, resource=None, n
     second = best.copy()
     identities = [None] * len(queries)
     condition = " AND trim(p.name)<>'' AND r.trust>0" if named is True else " AND trim(p.name)=''" if named is False else ''
+    if confirmed:
+        condition += ' AND r.trust=2'
     rows = db.execute('SELECT r.person,r.vector FROM face_references r JOIN people p ON p.id=r.person WHERE r.person IS NOT ?' + condition + ' ORDER BY r.person,r.id', (exclude,))
     groups = itertools.groupby(rows, key=lambda row: row[0])
     while True:
@@ -168,8 +171,11 @@ def candidates(db, features, exclude=None, cancelled=lambda: False, resource=Non
               for identity, score, margin in zip(identities, scores, margins)]
     unknown = [index for index, score in enumerate(scores) if score < AUTO_MATCH]
     if unknown:
+        trusted, strengths_named, gaps_named = winners(db, features[unknown], exclude, cancelled, resource,
+                                                       named=True, confirmed=True)
         others, strengths, differences = winners(db, features[unknown], exclude, cancelled, resource, named=False)
-        for index, identity, strength, difference in zip(unknown, others, strengths, differences):
+        for index, identity, strength, difference, named_identity, named_score, named_gap in zip(
+                unknown, others, strengths, differences, trusted, strengths_named, gaps_named):
             if strength >= UNNAMED_MATCH and difference >= AUTO_MARGIN:
                 bank = load_bank(db, identity)
                 # Unknown groups cannot grow through a chain of progressively weaker bridges.
@@ -178,6 +184,13 @@ def candidates(db, features, exclude=None, cancelled=lambda: False, resource=Non
                         raise Cancelled
                     if bank and float((features[index] @ np.stack([item[1] for item in bank]).T).min()) >= AUTO_MATCH:
                         result[index] = identity
+                # Preserve coherent unnamed evidence; regrouping can inspect the
+                # whole fragment before transferring it to a confirmed name.
+                continue
+            if (named_identity is not None and named_identity == identities[index]
+                    and named_score >= CONFIRMED_MATCH and named_gap >= AUTO_MARGIN
+                    and margins[index] >= AUTO_MARGIN):
+                result[index] = named_identity
     return result
 
 

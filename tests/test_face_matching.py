@@ -180,12 +180,59 @@ class BackgroundMatchingTests(unittest.TestCase):
         self.assertEqual(len(self.people.members('known')), 5)
         self.assertEqual(self.library.pictures({'q': 'Person'})['total'], 5)
 
-    def test_weak_match_remains_an_optional_review_not_an_automatic_assignment(self):
-        self.group('known', [0], 'Person', confirmed=True)
+    def test_weak_saved_only_match_remains_an_optional_review(self):
+        self.group('known', [0], 'Person')
         self.group('uncertain', [50], image_offset=2)
         self.people._regroup(lambda: False)
         self.assertEqual(len(self.people.members('uncertain')), 1)
         self.assertEqual([item['id'] for item in self.people.suggestions('known')['items']], ['uncertain'])
+
+    def test_confirmed_reference_accepts_clear_lower_score_without_teaching_itself(self):
+        self.group('known', [0], 'Person', confirmed=True)
+        self.group('split', [55], image_offset=2)
+        self.people._regroup(lambda: False)
+        self.assertEqual(len(self.people.members('known')), 2)
+        self.assertEqual(self.people.members('split'), [])
+        with connect(self.library.directory) as db:
+            People._store(db, self.ids[5], appearance(100), [], b'new')
+            self.assertNotEqual(db.execute('SELECT person FROM faces WHERE image_id=?', (self.ids[5],)).fetchone()[0], 'known')
+
+    def test_lower_score_still_competes_against_legacy_named_rival(self):
+        self.group('confirmed', [0], 'One', confirmed=True)
+        self.group('legacy', [110], 'Two', image_offset=1)
+        self.refresh()
+        with connect(self.library.directory) as db:
+            self.assertEqual(face_matching.candidates(db, np.stack([appearance(55)])), [None])
+
+    def test_strong_unnamed_evidence_precedes_lower_score_name(self):
+        self.group('known', [0], 'Person', confirmed=True)
+        self.group('unknown', [55], image_offset=2)
+        self.refresh()
+        with connect(self.library.directory) as db:
+            self.assertEqual(face_matching.candidates(db, np.stack([appearance(55)])), ['unknown'])
+
+    def test_inconsistent_anonymous_bank_does_not_fall_through_to_weak_name(self):
+        self.group('known', [0], 'Person', confirmed=True)
+        self.group('unknown', [0, 40], image_offset=2)
+        self.refresh()
+        with connect(self.library.directory) as db:
+            self.assertEqual(face_matching.candidates(db, np.stack([appearance(60)])), [None])
+
+    def test_policy_cache_upgrade_preserves_faces_names_and_confirmations(self):
+        self.group('known', [0], 'Person', confirmed=True)
+        self.group('unknown', [55], image_offset=2)
+        self.refresh()
+        with connect(self.library.directory) as db:
+            before = [db.execute(sql).fetchall() for sql in (
+                'SELECT * FROM faces ORDER BY id', 'SELECT * FROM people ORDER BY id',
+                'SELECT * FROM face_decisions ORDER BY id')]
+            db.execute("UPDATE face_matching_version SET version='diverse-references-v1'")
+            face_matching.setup(db)
+            after = [db.execute(sql).fetchall() for sql in (
+                'SELECT * FROM faces ORDER BY id', 'SELECT * FROM people ORDER BY id',
+                'SELECT * FROM face_decisions ORDER BY id')]
+            self.assertEqual(before, after)
+            self.assertEqual(db.execute('SELECT count(*) FROM face_reference_dirty').fetchone()[0], 2)
 
     def test_removed_photo_invalidates_its_references(self):
         self.group('known', [0], 'Person')

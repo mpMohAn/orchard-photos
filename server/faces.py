@@ -73,7 +73,9 @@ class FaceEncoder:
             self.detector, self.recognizer = [ort.InferenceSession(str(path), options, providers=['CPUExecutionProvider']) for path in paths]
         return True
 
-    def encode(self, original, cancelled=lambda: False, resource=None):
+    def encode(self, original, cancelled=lambda: False, resource=None, *, alignment_source=None):
+        # An explicit upright source is used only by the offline crop experiment.
+        # Normal indexing retains its existing pixels and model version.
         refuse_oversized(original)
         image = scaled(original, 640).convert('RGB')
         width, height = image.size
@@ -121,8 +123,12 @@ class FaceEncoder:
                 continue
             inverse = np.linalg.inv(scale * rotation)
             offset = source.mean(0) - inverse @ target.mean(0)
-            affine = np.column_stack((inverse, offset)).reshape(-1)
-            aligned = image.transform((112, 112), Image.Transform.AFFINE, affine, Image.Resampling.BILINEAR)
+            sampling = image if alignment_source is None else alignment_source
+            affine = np.column_stack((inverse, offset))
+            if alignment_source is not None:
+                # Each axis uses its actual decoded size, including resize rounding.
+                affine = affine * np.array([sampling.width / width, sampling.height / height])[:, None]
+            aligned = sampling.transform((112, 112), Image.Transform.AFFINE, affine.reshape(-1), Image.Resampling.BILINEAR)
             pixels = np.asarray(aligned, dtype=np.float32).transpose(2, 0, 1)[None]
             with resource.turn(cancelled) if resource else nullcontext(not cancelled()) as active:
                 if not active:

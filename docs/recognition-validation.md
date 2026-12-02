@@ -108,11 +108,75 @@ those predictions were generated. A successful score command validates inputs;
 it does not impose an arbitrary universal accuracy pass threshold. Choose
 acceptance gates on calibration data and report held-out results separately.
 
+## Compare recognition crop detail offline
+
+```
+.venv/bin/python -m tools.recognition.crops --truth /path/to/fixture/truth.json --models /path/to/verified/face-models --repeats 3
+```
+
+This development-only experiment compares the existing 640-pixel sampling source,
+the actual JPEG draft source requested at 1280 pixels, and original-resolution
+sampling. All modes reproduce the same worker draft and 640-pixel detector input;
+only the upright source used to sample the 112-pixel recognition crop changes.
+Original resolution is a separate decode so the detector remains controlled.
+This intentionally conservative experiment does not represent an optimized
+single-decode production implementation. JPEG draft dimensions depend on the
+decoder and may exceed 1280 pixels. Actual per-axis dimensions map landmarks
+through resize rounding; EXIF orientation is applied to each source.
+
+Use the version-1 truth format above, with independently labeled faces, relative
+paths, enrollment and held-out evaluation photos. Keep capture events, bursts and
+edits out of both splits. The tool refuses path/symlink escapes, identical bytes
+across splits, missing/mismatched existing models, more than 200 images, originals
+above 24 million pixels and more than 100,000 cross-split face pairs. No model
+download, catalog access, identity assignment or persistence occurs. Encoded face
+crops are discarded; vectors remain in memory only. Output includes aggregate
+counts, timing and genuine/impostor cosine distributions, without private paths,
+names, images, crops or vectors. Pair counts are correlated observations, not
+independent evidence of an error rate. A higher genuine score alone is insufficient:
+lookalike/unknown-person scores, missed detections, full-worker behavior, memory
+and foreground latency still need validation.
+
+The optional `alignment_source` argument on `FaceEncoder.encode` is used by this
+experiment only. It must be an upright RGB image of the same full frame. Normal
+indexing passes no source and retains its existing pixels, model version and
+saved embeddings. Do not mix experimental fingerprints into a live reference
+bank or trigger a reindex based on these component measurements.
+
+Generated-image geometry tests cover detector-input invariance, all eight EXIF
+orientations, non-square/odd sizes, unchanged source files, explicit pixel budgets
+and cancellation. They establish experiment mechanics, not recognition accuracy.
+
 ## Regression checks
 
 ```
 .venv/bin/python -m unittest tests.test_recognition_tools
 ```
+
+Run the generated full-worker replay separately with:
+
+```
+.venv/bin/python -m unittest tests.test_people_worker_replay
+```
+
+This replay starts the real asynchronous `People._run` through normal library
+scans and People actions. Only the detector/embedding encoder is replaced with
+scripted observations from generated PNGs. It exercises reference refresh,
+`_photo_matches`, revision-checked storage, regroup jobs and the shared inference
+queue, rather than inserting faces with `_store` directly. Cases cover incremental
+imports, naming an existing fragment, confirming a profile group, source removal
+after merge, Undo, paused restart, subsequent imports using a confirmed profile,
+same-photo identity exclusion, cancellation/retry without duplicate faces and
+changed-file rejection followed by rescan recovery. Paginated People galleries
+and exact saved-name searches are compared after transitions; an unrelated image
+whose filename contains the saved name must stay out of both collections.
+
+The replay uses disposable files/catalogs, no model downloads, no personal photos
+and no production catalog. Scripted vectors are not actual face poses. Passing
+these cases establishes workflow consistency, not recognition accuracy, rendered
+UI correctness or foreground latency under actual inference. The older scorecard
+runner above still bypasses the full worker; this replay does not change that
+runner's scope or make it a real-photo accuracy benchmark.
 
 Coverage includes real isolated HTTP requests, all-page Unicode/shared-name
 membership, ignored faces/copies, injected missing/foreign/duplicate/truncated
