@@ -1,0 +1,86 @@
+{
+  "fixture": "40 generated 1536x1152 textured images: 32 JPEG and 8 PNG; warm filesystem; 3 alternating fresh-cache runs",
+  "machine": "x86_64",
+  "platform": "macOS-14.4.1-x86_64-i386-64bit-Mach-O",
+  "beforeCommit": "15be286",
+  "bounds": {
+    "inFlightFiles": 16,
+    "commitItems": 128,
+    "commitSeconds": 1
+  },
+  "runs": {
+    "before": [
+      {
+        "seconds": 1.4809942989959382,
+        "firstCommitSeconds": 1.4778662930475548,
+        "unchangedRescanSeconds": 0.005532855982892215,
+        "images": 40,
+        "changedOnRescan": 0,
+        "thumbnailBytes": 8759384,
+        "peakRssBytes": 155017216
+      },
+      {
+        "seconds": 1.254772633954417,
+        "firstCommitSeconds": 1.2499156029662117,
+        "unchangedRescanSeconds": 0.005000049015507102,
+        "images": 40,
+        "changedOnRescan": 0,
+        "thumbnailBytes": 8759384,
+        "peakRssBytes": 161669120
+      },
+      {
+        "seconds": 1.179860298987478,
+        "firstCommitSeconds": 1.1762902989867143,
+        "unchangedRescanSeconds": 0.004818247980438173,
+        "images": 40,
+        "changedOnRescan": 0,
+        "thumbnailBytes": 8759384,
+        "peakRssBytes": 154238976
+      }
+    ],
+    "after": [
+      {
+        "seconds": 1.4373818630119786,
+        "firstCommitSeconds": 0.3059744180063717,
+        "unchangedRescanSeconds": 0.0062991310260258615,
+        "images": 40,
+        "changedOnRescan": 0,
+        "thumbnailBytes": 8744546,
+        "peakRssBytes": 129781760
+      },
+      {
+        "seconds": 0.8977813390083611,
+        "firstCommitSeconds": 0.21824608999304473,
+        "unchangedRescanSeconds": 0.00590088200988248,
+        "images": 40,
+        "changedOnRescan": 0,
+        "thumbnailBytes": 8744546,
+        "peakRssBytes": 121401344
+      },
+      {
+        "seconds": 0.9467458720318973,
+        "firstCommitSeconds": 0.2325234460295178,
+        "unchangedRescanSeconds": 0.009911441011354327,
+        "images": 40,
+        "changedOnRescan": 0,
+        "thumbnailBytes": 8744546,
+        "peakRssBytes": 128634880
+      }
+    ]
+  },
+  "before": {
+    "seconds": 1.254772633954417,
+    "firstCommitSeconds": 1.2499156029662117,
+    "unchangedRescanSeconds": 0.005000049015507102,
+    "thumbnailBytes": 8759384,
+    "peakRssBytes": 155017216
+  },
+  "after": {
+    "seconds": 0.9467458720318973,
+    "firstCommitSeconds": 0.2325234460295178,
+    "unchangedRescanSeconds": 0.0062991310260258615,
+    "thumbnailBytes": 8744546,
+    "peakRssBytes": 128634880
+  },
+  "limits": "Generated scan only; not real-album indexing throughput, recognition accuracy or UI frame-rate. Earlier search policy is tested with a fake encoder, not timed here."
+}

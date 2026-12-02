@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Score face detection, identity assignment and grouping on an explicit labeled fixture. No downloads."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.recognition.scorecard import score
+
+
+def read(path):
+    if path.stat().st_size > 8 * 1024 * 1024:
+        raise ValueError('Fixture exceeds 8 MiB.')
+    return json.loads(path.read_text(encoding='utf-8'))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--truth', required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--predictions', type=Path, help='score external observations without running models')
+    source.add_argument('--models', type=Path, help='run current pipeline using existing verified face-model files')
+    parser.add_argument('--iou', type=float, default=.5)
+    args = parser.parse_args()
+    try:
+        truth = read(args.truth)
+        metadata = None
+        if args.models:
+            from tools.recognition.runner import run
+
+            # Validate annotations and enrolled identities before loading models.
+            from tools.recognition.scorecard import observations
+            images = observations(truth, True)
+            if len(images) > 2000:
+                raise ValueError('Use a small representative slice of at most 2000 fixture images.')
+            empty = {'version': 1, 'images': [{'id': key, 'faces': []} for key, item in images.items() if item['split'] == 'evaluation']}
+            score(truth, empty, args.iou)
+            predictions, metadata = run(truth, args.truth, args.models, args.iou)
+        else:
+            predictions = read(args.predictions)
+        result = score(truth, predictions, args.iou)
+        if metadata:
+            result['run'] = metadata
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:
+        print(json.dumps({'state': 'error', 'errorType': type(error).__name__,
+                          'reason': 'Invalid fixture, image or existing model files. No catalog was changed.'}))
+        return 2
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

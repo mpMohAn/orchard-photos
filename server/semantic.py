@@ -1,5 +1,6 @@
 """Private, on-device SigLIP 2 search. One encoder is shared by every folder; each folder keeps its own embeddings."""
 
+from contextlib import nullcontext
 import hashlib
 from io import BytesIO
 import logging
@@ -10,6 +11,7 @@ import sys
 import threading
 
 from server.cache import connect, thumbnail_path
+from server.indexing import InferenceQueue
 
 # The embedding space. Vectors are stored under this key, so vectors from another model are never mixed with its own.
 MODEL = "google/siglip2-base-patch16-256"
@@ -63,6 +65,8 @@ class Encoder:
 
     def __init__(self, cache: Path):
         self.cache = Path(cache)
+        self.inference = InferenceQueue()
+        self.download_lock = threading.RLock()
         self.controls = None
         self.cpu_threads = 0
         self.lock = threading.RLock()
@@ -155,7 +159,25 @@ class Encoder:
 
     def load(self):
         """Download the weights if they are missing, then load them. Raises RuntimeError with a message to show."""
-        with self.lock:
+        if self._vision is None:
+            # Network setup does not occupy a compute turn needed by People.
+            with self.download_lock:
+                if self._vision is None and not self.downloaded():
+                    self.cache.mkdir(parents=True, exist_ok=True)
+                    os.environ["HF_HOME"] = str(self.cache)
+                    os.environ["HF_HUB_CACHE"] = str(self.cache)
+                    os.environ["HF_XET_CACHE"] = str(self.cache / "xet")
+                    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+                    os.environ["HF_HUB_DISABLE_XET"] = "1"
+                    self.failure = None
+                    try:
+                        self._fetch()
+                    except RuntimeError as error:
+                        self.failure = str(error)
+                        raise
+                    finally:
+                        self.activity = None
+        with self.inference.turn(lambda: False), self.lock:
             if self._vision is not None:
                 return
             self.failure = None
@@ -223,7 +245,7 @@ class Encoder:
     def features(self, *, images=None, text=None):
         import numpy
 
-        with self.lock:
+        with self.inference.turn(lambda: False), self.lock:
             self.load()
             if images is not None:
                 features = _run(self._vision, numpy.stack([_pixels(image) for image in images]))
@@ -350,6 +372,9 @@ class SemanticIndex:
         # Images the last run couldn't read, which don't keep the folder from being ready.
         self._unreadable = frozenset()
         self._matrix = None
+        self._document_lock = threading.Lock()
+        self._document_features = None
+        self._document_cache = None
         with connect(self.directory) as connection:
             connection.execute("""
                 CREATE TABLE IF NOT EXISTS semantic_embeddings (
@@ -427,7 +452,7 @@ class SemanticIndex:
         with Image.open(thumbnail_path(self.directory, image_id)) as image:
             return image.convert("RGB")
 
-    def index(self, cancelled=lambda: False):
+    def index(self, cancelled=lambda: False, resource=None):
         """Embed new images until none are left, including any a scan adds meanwhile."""
         if not self._index_lock.acquire(blocking=False):
             return
@@ -461,7 +486,18 @@ class SemanticIndex:
                     if not images:
                         continue
                     try:
-                        vectors = self.encoder.features(images=images)
+                        while True:
+                            if cancelled() or (self.encoder.controls and not self.encoder.controls.checkpoint(cancelled)):
+                                self._set_state('idle')
+                                return
+                            with resource.turn(cancelled) if resource else nullcontext(True) as active:
+                                if not active:
+                                    self._set_state('idle')
+                                    return
+                                if self.encoder.controls and self.encoder.controls.status()['paused']:
+                                    continue
+                                vectors = self.encoder.features(images=images)
+                                break
                         with connect(self.directory) as connection:
                             connection.executemany(
                                 "INSERT OR REPLACE INTO semantic_embeddings VALUES (?, ?, ?)",
@@ -501,6 +537,22 @@ class SemanticIndex:
         matrix = numpy.stack([numpy.frombuffer(vector, dtype="<f4") for _, vector in rows]) if rows else None
         self._matrix = (version, ids, matrix)
         return ids, matrix
+
+    def documents(self):
+        """Classify saved vectors on demand, without decoding or re-indexing photos."""
+        from server.documents import classify, text_features
+
+        with self._document_lock:
+            ids, matrix = self.embeddings()
+            if matrix is None or not ids:
+                return []
+            if self._document_cache is not None and self._document_cache[0] is matrix:
+                return self._document_cache[1]
+            if self._document_features is None:
+                self._document_features = text_features(self.encoder, [MODEL, REVISION, TEXT, MAX_TOKENS], matrix.shape[1])
+            result = [ids[index] for index in classify(matrix, self._document_features)]
+            self._document_cache = (matrix, result)
+            return result
 
     def search(self, text: str = "", image_id: str = "", image_bytes: bytes | None = None) -> list[tuple[str, float]]:
         """Return the indexed images that match, ranked by cosine similarity, best first."""

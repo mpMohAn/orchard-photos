@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Measure a source checkout against generated images using a new cache (macOS/Linux).
+
+Usage: .venv/bin/python scripts/benchmark-scan SOURCE_ROOT GENERATED_PHOTOS NEW_CACHE
+The photo files are only read; the cache must not already exist.
+"""
+import json
+from pathlib import Path
+import resource
+import sys
+import time
+
+if len(sys.argv) != 4:
+    raise SystemExit(__doc__)
+sys.path.insert(0, str(Path(sys.argv[1]).resolve()))
+from server.scanner import Scanner
+
+root, cache = Path(sys.argv[2]), Path(sys.argv[3])
+if not root.is_dir() or cache.exists():
+    raise SystemExit('Choose an existing generated photo folder and a new cache path.')
+scanner = Scanner(root, cache)
+start = time.perf_counter()
+first = []
+
+
+def committed():
+    if not first:
+        first.append(time.perf_counter() - start)
+
+
+stats = scanner.scan(committed=committed)
+elapsed = time.perf_counter() - start
+start = time.perf_counter()
+unchanged = scanner.scan()
+rescan = time.perf_counter() - start
+print(json.dumps({'seconds': elapsed, 'firstCommitSeconds': first[0] if first else None,
+                  'unchangedRescanSeconds': rescan, 'images': stats['images'],
+                  'changedOnRescan': unchanged['changed'],
+                  'thumbnailBytes': sum(path.stat().st_size for path in (cache / 'thumbnails').glob('*')),
+                  'peakRssBytes': resource.getrusage(resource.RUSAGE_SELF).ru_maxrss * (1 if sys.platform == 'darwin' else 1024)}))

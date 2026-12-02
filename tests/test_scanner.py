@@ -120,10 +120,9 @@ class ScannerTests(unittest.TestCase):
         for color in ('red', 'green', 'blue', 'white', 'black'):
             picture(self.root / f'{color}.png', color)
         dropped = OSError(errno.ETIMEDOUT, 'Operation timed out')
-        # Batches of two or four fill up, and one of five or six holds the whole folder, as the last batch of a scan
-        # often holds fewer than it could. A batch of one file is left to the next scan, since that file may be damaged.
-        for size, stopped in ((2, True), (4, True), (5, True), (6, True), (1, False)):
-            with self.subTest(batch=size), patch('server.scanner.BATCH', size), patch('pathlib.Path.open', side_effect=dropped):
+        # A run of unreachable files stops the scan; one inaccessible file is still retried.
+        for size, stopped in ((2, True), (4, True), (5, True), (6, False)):
+            with self.subTest(limit=size), patch('server.scanner.UNREACHED_RUN', size), patch('pathlib.Path.open', side_effect=dropped):
                 if stopped:
                     with self.assertRaisesRegex(FolderUnavailable, 'stopped answering'):
                         self.scanner.scan()

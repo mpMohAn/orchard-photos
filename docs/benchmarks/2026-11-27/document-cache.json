@@ -1,0 +1,9 @@
+{
+  "scope": "Two fresh Python processes on the same temporary catalog copy and isolated prompt cache; existing model weights reused. Personal catalog unchanged.",
+  "uncachedSeconds": 6.6382,
+  "persistedCacheSeconds": 0.1868,
+  "resultsIdentical": true,
+  "cachedTextModelLoaded": false,
+  "cachedImageModelLoaded": false,
+  "limits": "Single local comparison, not a throughput or classification-accuracy benchmark. Timings exclude process launch."
+}

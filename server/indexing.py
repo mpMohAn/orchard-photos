@@ -1,4 +1,5 @@
 """Persistent controls for visual indexing; completed embeddings are never discarded."""
+from contextlib import contextmanager
 import json
 from pathlib import Path
 import threading
@@ -49,3 +50,46 @@ class IndexingControls:
             while self.paused and not cancelled():
                 self.condition.wait(.1)
             return not cancelled()
+
+
+class InferenceQueue:
+    """Shared compute admission: foreground first, with bounded background fairness."""
+    def __init__(self):
+        self.condition = threading.Condition()
+        self.waiters = []
+        self.busy = False
+        self.foreground_streak = 0
+        self.owner = None
+
+    def _next(self):
+        foreground = [ticket for priority, ticket in self.waiters if priority]
+        background = [ticket for priority, ticket in self.waiters if not priority]
+        return (foreground if foreground and (self.foreground_streak < 4 or not background) else background or foreground)[0]
+
+    @contextmanager
+    def turn(self, cancelled, foreground=False):
+        ticket = object()
+        admitted = False
+        with self.condition:
+            nested = self.owner == threading.get_ident()
+            if nested:
+                admitted = not cancelled()
+            else:
+                self.waiters.append((foreground, ticket))
+                while not cancelled() and (self.busy or self._next() is not ticket):
+                    self.condition.wait(.05)
+                if not cancelled():
+                    self.busy = True
+                    self.owner = threading.get_ident()
+                    admitted = True
+                    self.foreground_streak = self.foreground_streak + 1 if foreground else 0
+                self.waiters.remove((foreground, ticket))
+                self.condition.notify_all()
+        try:
+            yield admitted
+        finally:
+            if admitted and not nested:
+                with self.condition:
+                    self.busy = False
+                    self.owner = None
+                    self.condition.notify_all()

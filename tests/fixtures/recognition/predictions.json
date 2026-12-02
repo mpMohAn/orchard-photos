@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "images": [
+    {
+      "id": "held-out-1",
+      "faces": []
+    },
+    {
+      "id": "held-out-2",
+      "faces": [
+        {
+          "box": [
+            0.1,
+            0.1,
+            0.4,
+            0.5
+          ],
+          "identity": "person-a",
+          "group": "group-a"
+        }
+      ]
+    },
+    {
+      "id": "no-face",
+      "faces": []
+    }
+  ]
+}

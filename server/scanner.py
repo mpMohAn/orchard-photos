@@ -2,7 +2,7 @@
 
 Originals are only ever read. Identical files share one image, so thumbnails and vectors survive renames and moves.
 """
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from datetime import UTC, datetime
 import errno
@@ -36,7 +36,10 @@ THUMBNAIL_SIZE = 720
 # Anything larger is refused as a possible decompression bomb, by refuse_oversized.
 Image.MAX_IMAGE_PIXELS = 300_000_000
 warnings.filterwarnings('ignore', category=Image.DecompressionBombWarning)
-BATCH = 48
+COMMIT_SECONDS = 1.0
+COMMIT_ITEMS = 128
+UNREACHED_RUN = 48
+AHEAD = 2 * min(8, os.cpu_count() or 2)
 BLOCKED = 'Blocked by macOS'
 # How often the count of files found so far is reported while a folder is listed.
 FOUND_EVERY = 500
@@ -292,45 +295,59 @@ class Scanner:
             known = {row['path']: (row['size'], row['mtime_ns']) for row in db.execute(
                 'SELECT path, size, mtime_ns FROM files' + (' WHERE error IS NULL' if retry else ''))}
             self._seen = {row[0] for row in db.execute('SELECT id FROM images')}
-        changed = [entry for entry in found if known.get(entry[0]) != (entry[2], entry[3])]
+        changed = sorted((entry for entry in found if known.get(entry[0]) != (entry[2], entry[3])), key=lambda entry: entry[3], reverse=True)
         stats = {'found': len(found), 'done': 0, 'changed': len(changed)}
         if progress:
             progress(dict(stats))
-        missed = 0
+        missed = consecutive = 0
+        queue = iter(changed)
+        read = []
+        last_commit = None
+        reading = {}
+        def publish():
+            nonlocal last_commit
+            self._commit(read)
+            read.clear()
+            last_commit = time.monotonic()
+            if committed:
+                committed()
         with ThreadPoolExecutor(WORKERS) as pool:
-            for start in range(0, len(changed), BATCH):
-                if cancelled():
-                    raise ScanCancelled
-                batch = changed[start:start + BATCH]
-                results = list(pool.map(self._examine, batch))
-                if any(result.get('error') == BLOCKED for result in results):
-                    raise blocked(self.folder)
-                lost = sum(1 for result in results if result.get('unreached'))
-                if lost:
-                    self.source.check()
-                    # A network drive that stops answering can still be listed, so a whole batch failing stops it too.
-                    # One file alone may just be damaged, and is left to the next scan.
-                    if lost == len(batch) > 1:
-                        raise FolderUnavailable(f'{self.folder} stopped answering partway through the scan. Reconnect it, then rescan to carry on.')
-                    missed += lost
-                with connect(self.directory, rows=True) as db:
-                    for (path, folder, size, mtime_ns), result in zip(batch, results):
+            try:
+                while True:
+                    if cancelled():
+                        raise ScanCancelled
+                    for _ in range(AHEAD - len(reading)):
+                        entry = next(queue, None)
+                        if entry is None:
+                            break
+                        reading[pool.submit(self._examine, entry)] = entry
+                    if not reading:
+                        break
+                    finished, _ = wait(reading, timeout=.1, return_when=FIRST_COMPLETED)
+                    for future in finished:
+                        entry, result = reading.pop(future), future.result()
+                        if result.get('error') == BLOCKED:
+                            raise blocked(self.folder)
                         if result.get('unreached'):
-                            continue
-                        if 'width' in result:
-                            db.execute('INSERT OR IGNORE INTO images VALUES (?,?,?,?,?,?,?)',
-                                       (result['id'], result['width'], result['height'], result['mime'],
-                                        size, result['taken'], result['camera']))
-                        modified = utc(datetime.fromtimestamp(mtime_ns / 1e9, UTC))
-                        db.execute('INSERT OR REPLACE INTO files VALUES (?,?,?,?,?,?,?)',
-                                   (path, folder, result.get('id') if 'error' not in result else None,
-                                    size, mtime_ns, modified, result.get('error')))
-                self._seen.update(result['id'] for result in results if 'width' in result)
-                stats['done'] += len(batch)
-                if committed:
-                    committed()
-                if progress:
-                    progress(dict(stats))
+                            missed += 1
+                            consecutive += 1
+                            self.source.check()
+                            if consecutive >= UNREACHED_RUN:
+                                raise FolderUnavailable(f'{self.folder} stopped answering partway through the scan. Reconnect it, then rescan to carry on.')
+                        else:
+                            consecutive = 0
+                            read.append((entry, result))
+                        stats['done'] += 1
+                        if len(read) >= COMMIT_ITEMS:
+                            publish()
+                    now = time.monotonic()
+                    if read and (last_commit is None or now - last_commit >= COMMIT_SECONDS or not reading or len(read) >= COMMIT_ITEMS):
+                        publish()
+                    if progress:
+                        progress(dict(stats))
+            finally:
+                for future in reading:
+                    future.cancel()
         removed = self._remove_missing({entry[0] for entry in found}, unreadable)
         if removed and committed:
             committed()
@@ -345,6 +362,19 @@ class Scanner:
         stats['photo_libraries'] = libraries
         stats['skipped'] = skipped
         return stats
+
+    def _commit(self, read):
+        with connect(self.directory) as db:
+            for (path, folder, size, mtime_ns), result in read:
+                if 'width' in result:
+                    db.execute('INSERT OR IGNORE INTO images VALUES (?,?,?,?,?,?,?)',
+                               (result['id'], result['width'], result['height'], result['mime'],
+                                size, result['taken'], result['camera']))
+                modified = utc(datetime.fromtimestamp(mtime_ns / 1e9, UTC))
+                db.execute('INSERT OR REPLACE INTO files VALUES (?,?,?,?,?,?,?)',
+                           (path, folder, result.get('id') if 'error' not in result else None,
+                            size, mtime_ns, modified, result.get('error')))
+        self._seen.update(result['id'] for _, result in read if 'width' in result)
 
     def _examine(self, entry) -> dict:
         """Hash one file and, if its content is new, read its metadata and draw its thumbnail."""
@@ -375,7 +405,7 @@ class Scanner:
             taken, camera = exif_details(image)
             target = thumbnail_path(self.directory, digest)
             temporary = target.with_suffix(f'.{os.getpid()}-{id(display)}.tmp')
-            display.save(temporary, 'WEBP', quality=82)
+            display.save(temporary, 'WEBP', quality=82, method=0)
             while_open(temporary.replace, target)
         return {'id': digest, 'width': width, 'height': height, 'mime': mime, 'taken': taken, 'camera': camera}
 
